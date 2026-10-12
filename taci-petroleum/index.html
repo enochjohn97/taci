@@ -43,23 +43,7 @@
     </noscript>
 
     <!-- Styles -->
-    <link rel="stylesheet" href="css/styles.min.css?v=1.2">
-    <style>
-        #about .about-images {
-            display: flex;
-            flex-direction: column;
-            gap: 2rem;
-            transform: translateY(-1.5rem);
-        }
-
-        #about .about-images .slider-container {
-            margin: 0 auto;
-        }
-
-        #about .about-images .slider-container + .slider-container .slide img {
-            border-radius: 10px;
-        }
-    </style>
+    <link rel="stylesheet" href="css/styles.min.css?v=1.1">
 
     <title>TACI Petroleum - Powering Nigeria, One Delivery at a Time</title>
 </head>
@@ -132,6 +116,26 @@
                     </div>
                 </div>
 
+
+                <div class="hero-vehicle fade-in-right">
+                    <svg class="truck-illustration" viewBox="0 0 300 200" xmlns="http://www.w3.org/2000/svg">
+                        <!-- Truck SVG -->
+                        <g class="truck">
+                            <!-- Tank -->
+                            <ellipse cx="160" cy="80" rx="70" ry="40" fill="#7CB342" opacity="0.9" />
+                            <rect x="90" y="100" width="140" height="35" fill="#0A1628" />
+                            <!-- Cabin -->
+                            <rect x="30" y="70" width="50" height="45" fill="#7CB342" />
+                            <circle cx="45" cy="130" r="12" fill="#7CB342" />
+                            <!-- Wheels -->
+                            <circle cx="70" cy="135" r="15" fill="#1a1a1a" />
+                            <circle cx="140" cy="135" r="15" fill="#1a1a1a" />
+                            <circle cx="210" cy="135" r="15" fill="#1a1a1a" />
+                            <!-- Details -->
+                            <rect x="35" y="75" width="30" height="20" fill="#FFFFFF" opacity="0.7" />
+                        </g>
+                    </svg>
+                </div>
             </div>
 
         </section>
@@ -147,7 +151,7 @@
                         <p class="about-text">
                             TACI Petroleum Company Limited is a leading petroleum marketing and freighting enterprise
                             operating across Nigeria since 2001.
-                            Based in Kaduna State on the Kaduna-Kachia Road in Kujama, Barnawa, Maraban Rido. We pride ourselves on reliable,
+                            Based in Kaduna State on the Kaduna-Kachia Road in Kujama, we pride ourselves on reliable,
                             timely fuel delivery to retailers,
                             industries, and corporate clients nationwide.
                         </p>
@@ -214,103 +218,100 @@
                         </div>
                     </div>
 
-                    <div class="about-images">
-                        <div class="slider-container">
-                            <div class="slider-wrapper">
-                                <div class="slider-track">
-                                    <!-- Slide 1: Fleet -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fillingstation.png"
-                                            alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
-                                            height="600">
-                                    </div>
-
-                                    <!-- Slide 2: Daytime Station Overview -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fs.png"
-                                            alt="Modern Taci Petroleum fuel station daytime overview" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
-
-                                    <!-- Slide 3: Evening View -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fs1.png"
-                                            alt="Taci Petroleum fuel station at dusk with canopy lights on" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
-
-                                    <!-- Slide 4: Night View -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fs2.png"
-                                            alt="Taci Petroleum fuel station illuminated at night" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
-
-                                    <!-- Slide 5: Alternative Angle -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fs3.png"
-                                            alt="Taci Petroleum fuel station busy with customers buying fuel" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
-
-                                    <!-- CLONE of Slide 1 for seamless infinite loop -->
-                                    <div class="slide">
-                                        <img src="./assets/images/fillingstation.png"
-                                            alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
-                                            height="600">
-                                    </div>
+                    <div class="slider-container">
+                        <div class="slider-wrapper">
+                            <div class="slider-track">
+                                <!-- Slide 1: Fleet -->
+                                <div class="slide">
+                                    <img src="./assets/images/fillingstation.png"
+                                        alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
+                                        height="600">
                                 </div>
-                            </div>
-                        </div>
 
-                        <div class="slider-container">
-                            <div class="slider-wrapper">
-                                <div class="slider-track">
-                                    <!-- Slide 1: Fleet -->
-                                    <div class="slide">
-                                        <img src="./assets/images/eterna.jpeg"
-                                            alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
-                                            height="600">
-                                    </div>
+                                <!-- Slide 2: Daytime Station Overview -->
+                                <div class="slide">
+                                    <img src="./assets/images/fs.png"
+                                        alt="Modern Taci Petroleum fuel station daytime overview" loading="lazy"
+                                        width="800" height="600">
+                                </div>
 
-                                    <!-- Slide 2: Daytime Station Overview -->
-                                    <div class="slide">
-                                        <img src="./assets/images/et2.jpg"
-                                            alt="Modern Taci Petroleum fuel station daytime overview" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
+                                <!-- Slide 3: Evening View -->
+                                <div class="slide">
+                                    <img src="./assets/images/fs1.png"
+                                        alt="Taci Petroleum fuel station at dusk with canopy lights on" loading="lazy"
+                                        width="800" height="600">
+                                </div>
 
-                                    <!-- Slide 3: Evening View -->
-                                    <div class="slide">
-                                        <img src="./assets/images/et3.jpeg"
-                                            alt="Taci Petroleum fuel station at dusk with canopy lights on" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
+                                <!-- Slide 4: Night View -->
+                                <div class="slide">
+                                    <img src="./assets/images/fs2.png"
+                                        alt="Taci Petroleum fuel station illuminated at night" loading="lazy"
+                                        width="800" height="600">
+                                </div>
 
-                                    <!-- Slide 4: Night View -->
-                                    <div class="slide">
-                                        <img src="./assets/images/et4.jpeg"
-                                            alt="Taci Petroleum fuel station illuminated at night" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
+                                <!-- Slide 5: Alternative Angle -->
+                                <div class="slide">
+                                    <img src="./assets/images/fs3.png"
+                                        alt="Taci Petroleum fuel station busy with customers buying fuel" loading="lazy"
+                                        width="800" height="600">
+                                </div>
 
-                                    <!-- Slide 5: Alternative Angle -->
-                                    <div class="slide">
-                                        <img src="./assets/images/et5.jpeg"
-                                            alt="Taci Petroleum fuel station busy with customers buying fuel" loading="lazy"
-                                            width="800" height="600">
-                                    </div>
-
-                                    <!-- CLONE of Slide 1 for seamless infinite loop -->
-                                    <div class="slide">
-                                        <img src="./assets/images/eterna.jpeg"
-                                            alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
-                                            height="600">
-                                    </div>
+                                <!-- CLONE of Slide 1 for seamless infinite loop -->
+                                <div class="slide">
+                                    <img src="./assets/images/fillingstation.png"
+                                        alt="Taci Petroleum truck fleet on the road" loading="lazy" width="800"
+                                        height="600">
                                 </div>
                             </div>
                         </div>
                     </div>
+
+                    <div class="slider-container">
+                        <div class="slider-wrapper">
+                            <div class="slider-track">
+                                <!-- Slide 1: Fleet -->
+                                <div class="slide">
+                                    <img src="./assets/images/eterna.jpeg" alt="Taci Petroleum truck fleet on the road"
+                                        loading="lazy" width="800" height="600">
+                                </div>
+
+                                <!-- Slide 2: Daytime Station Overview -->
+                                <div class="slide">
+                                    <img src="./assets/images/et2.jpg"
+                                        alt="Modern Taci Petroleum fuel station daytime overview" loading="lazy"
+                                        width="800" height="600">
+                                </div>
+
+                                <!-- Slide 3: Evening View -->
+                                <div class="slide">
+                                    <img src="./assets/images/et3.jpeg"
+                                        alt="Taci Petroleum fuel station at dusk with canopy lights on" loading="lazy"
+                                        width="800" height="600">
+                                </div>
+
+                                <!-- Slide 4: Night View -->
+                                <div class="slide">
+                                    <img src="./assets/images/et4.jpeg"
+                                        alt="Taci Petroleum fuel station illuminated at night" loading="lazy"
+                                        width="800" height="600">
+                                </div>
+
+                                <!-- Slide 5: Alternative Angle -->
+                                <div class="slide">
+                                    <img src="./assets/images/et5.jpeg"
+                                        alt="Taci Petroleum fuel station busy with customers buying fuel" loading="lazy"
+                                        width="800" height="600">
+                                </div>
+
+                                <!-- CLONE of Slide 1 for seamless infinite loop -->
+                                <div class="slide">
+                                    <img src="./assets/images/eterna.jpeg" alt="Taci Petroleum truck fleet on the road"
+                                        loading="lazy" width="800" height="600">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
                 </div>
             </div>
         </section>
@@ -856,7 +857,7 @@
                         <h4>Contact Us</h4>
                         <ul>
                             <li><span class="footer-icon">📍</span> 19 Egypt Rd, Barnawa, Kaduna State, Nigeria</li>
-                            <li><span class="footer-icon">📞</span> <a href="tel:+234803788018">+234 803-788-0018</a>
+                            <li><span class="footer-icon">📞</span> <a href="tel:+234803788018">+234 803 788 0018</a>
                             </li>
                             <li><span class="footer-icon">📧</span> <a
                                     href="mailto:bishopankeli@gmail.com">bishopankeli@gmail.com</a></li>
