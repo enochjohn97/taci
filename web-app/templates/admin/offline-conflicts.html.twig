@@ -23,18 +23,12 @@
             </tr>
           </thead>
           <tbody>
-            {% for c in conflicts %}
-              {% set desc = c.getDescription() %}
-              {% set parsed = {} %}
-              {% set offlineId = '' %}
-              {% set reason = '' %}
-              {% set payload = '' %}
-              {% if desc %}
-                {% set parsed = desc|json_decode %}
-                {% set offlineId = parsed.offlineId|default(parsed.offline_id|default('')) %}
-                {% set reason = parsed.reason|default(parsed.error|default('')) %}
-                {% set payload = parsed.payload|default(parsed) %}
-              {% endif %}
+            {% for conflict in conflicts %}
+              {% set c = conflict.audit %}
+              {% set parsed = conflict.details %}
+              {% set offlineId = parsed.offlineId|default(parsed.offline_id|default('')) %}
+              {% set reason = parsed.reason|default(parsed.error|default('')) %}
+              {% set payload = parsed.payload|default(parsed) %}
               <tr>
                 <td>{{ c.getId() }}</td>
                 <td>{{ c.getTimestamp().format('Y-m-d H:i') }}</td>

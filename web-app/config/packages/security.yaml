@@ -65,4 +65,5 @@ security:
     - { path: ^/dashboard/super-admin, roles: ROLE_SUPER_ADMIN }
     - { path: ^/dashboard/sub-admin, roles: ROLE_SUB_ADMIN }
     - { path: ^/dashboard/manager, roles: ROLE_MANAGER }
+    - { path: ^/dashboard/staff, roles: ROLE_STAFF }
     - { path: ^/, roles: IS_AUTHENTICATED_FULLY }

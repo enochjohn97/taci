@@ -5,7 +5,8 @@ namespace App\Controller\Admin;
 
 use App\Entity\Sale;
 use App\Entity\TransferLog;
-use App\Entity\User;
+use App\Service\Money;
+use App\Service\NotificationService;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
@@ -17,11 +18,10 @@ use Symfony\Component\Security\Http\Attribute\IsGranted;
 #[IsGranted('ROLE_SUB_ADMIN')]
 class TransactionAdminController extends AbstractController
 {
-    private \App\Service\NotificationService $notificationService;
-
-    public function __construct(private EntityManagerInterface $em, \App\Service\NotificationService $notificationService) {
-        $this->notificationService = $notificationService;
-    }
+    public function __construct(
+        private EntityManagerInterface $em,
+        private NotificationService $notificationService,
+    ) {}
 
     #[Route('', name: 'admin_transactions')]
     public function index(Request $request): Response
@@ -116,16 +116,23 @@ class TransactionAdminController extends AbstractController
             }
 
             $newAmount = $request->request->get('amount');
-            $newStatus = $request->request->get('status');
+            try {
+                if (!is_scalar($newAmount) || trim((string) $newAmount) === '') {
+                    throw new \InvalidArgumentException('Amount is required.');
+                }
+                $amount = Money::normalise($newAmount);
+            } catch (\InvalidArgumentException) {
+                $this->addFlash('error', 'Enter a valid transaction amount.');
+                return $this->render('admin/transactions/edit.html.twig', ['sale' => $sale]);
+            }
+
+            if (Money::isNegative($amount)) {
+                $this->addFlash('error', 'Transaction amount cannot be negative.');
+                return $this->render('admin/transactions/edit.html.twig', ['sale' => $sale]);
+            }
 
             $previous = json_encode(['status'=>$sale->getStatus(),'total'=>$sale->getTotalAmount()]);
-
-            if (is_numeric($newAmount)) {
-                $sale->setTotalAmount((float)$newAmount);
-            }
-            if (!empty($newStatus)) {
-                $sale->setStatus($newStatus);
-            }
+            $sale->setTotalAmount($amount);
 
             $this->em->persist($sale);
 

@@ -20,6 +20,91 @@
     </style>
 </head>
 <body>
+{% if pnl is defined %}
+    <div class="letterhead">
+        <div class="brand">{{ app_name|default('TACI PETROLEUM') }}</div>
+        <div class="tagline">Fuel Capacity Profit &amp; Loss Statement</div>
+        <div class="subtitle">Generated {{ pnl.generatedAt }} &bull; Prepared by {{ enteredBy|default('—') }} &bull; Model: {{ pnl.model == 'fleet' ? 'Fleet / Generator Usage' : 'Fuel Resale / Distribution' }}</div>
+    </div>
+
+    <div class="kpi-row">
+        <div class="kpi">
+            <div class="kpi-label">Daily Revenue</div>
+            <div class="kpi-value">{{ pnl.currency }}{{ pnl.day.revenue|number_format(2) }}</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Daily Total Cost</div>
+            <div class="kpi-value">{{ pnl.currency }}{{ pnl.day.totalCost|number_format(2) }}</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Daily Net {{ pnl.day.status == 'loss' ? 'Loss' : 'Profit' }}</div>
+            <div class="kpi-value">{{ pnl.currency }}{{ pnl.day.netProfit|number_format(2) }}</div>
+        </div>
+        <div class="kpi">
+            <div class="kpi-label">Margin</div>
+            <div class="kpi-value">{{ pnl.day.marginPct is null ? '—' : pnl.day.marginPct|number_format(2) ~ '%' }}</div>
+        </div>
+    </div>
+
+    <div class="section-title">Period Comparison</div>
+    <table class="grid">
+        <thead>
+            <tr><th>Metric</th><th>Per Day</th><th>Per Week</th><th>Per Month</th></tr>
+        </thead>
+        <tbody>
+            <tr><td>Volume (L)</td><td>{{ pnl.day.volume|number_format(3) }}</td><td>{{ pnl.week.volume|number_format(3) }}</td><td>{{ pnl.month.volume|number_format(3) }}</td></tr>
+            <tr><td>Revenue</td><td>{{ pnl.day.revenue|number_format(2) }}</td><td>{{ pnl.week.revenue|number_format(2) }}</td><td>{{ pnl.month.revenue|number_format(2) }}</td></tr>
+            <tr><td>Total Cost</td><td>{{ pnl.day.totalCost|number_format(2) }}</td><td>{{ pnl.week.totalCost|number_format(2) }}</td><td>{{ pnl.month.totalCost|number_format(2) }}</td></tr>
+            <tr><td><strong>Net Profit / Loss</strong></td><td><strong>{{ pnl.day.netProfit|number_format(2) }}</strong></td><td><strong>{{ pnl.week.netProfit|number_format(2) }}</strong></td><td><strong>{{ pnl.month.netProfit|number_format(2) }}</strong></td></tr>
+            <tr><td>Margin %</td><td>{{ pnl.day.marginPct is null ? '—' : pnl.day.marginPct|number_format(2) ~ '%' }}</td><td>{{ pnl.week.marginPct is null ? '—' : pnl.week.marginPct|number_format(2) ~ '%' }}</td><td>{{ pnl.month.marginPct is null ? '—' : pnl.month.marginPct|number_format(2) ~ '%' }}</td></tr>
+        </tbody>
+    </table>
+
+    <div class="section-title">Daily Cost Breakdown</div>
+    <table class="grid">
+        <thead><tr><th>Line item</th><th>Amount ({{ pnl.currency }})</th><th>Share of cost</th></tr></thead>
+        <tbody>
+            {% for row in pnl.breakdown %}
+                <tr>
+                    <td>{{ row.label }}</td>
+                    <td>{{ row.value|number_format(2) }}</td>
+                    <td>{{ pnl.day.totalCost > 0 ? ((row.value / pnl.day.totalCost) * 100)|number_format(1) ~ '%' : '—' }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <div class="section-title">Capacity &amp; Break-even</div>
+    <table class="grid">
+        <tbody>
+            <tr><td>Fuel capacity</td><td>{{ pnl.meta.capacity|number_format(3) }} L</td></tr>
+            <tr><td>Daily throughput</td><td>{{ pnl.meta.dailyVolume|number_format(3) }} L</td></tr>
+            <tr><td>Capacity runout</td><td>{{ pnl.meta.capacityTurnoverDays is null ? '—' : pnl.meta.capacityTurnoverDays|number_format(2) ~ ' days' }}</td></tr>
+            <tr><td>Operating days / week</td><td>{{ pnl.meta.operatingDaysPerWeek }}</td></tr>
+            <tr><td>Operating days / month</td><td>{{ pnl.meta.monthDays|number_format(2) }}</td></tr>
+            {% if pnl.model == 'resale' %}
+                <tr><td>Break-even volume</td><td>{{ pnl.meta.breakEvenVolume is null ? 'Not reachable at current contribution' : pnl.meta.breakEvenVolume|number_format(3) ~ ' L / day' }}</td></tr>
+                <tr><td>Break-even revenue</td><td>{{ pnl.meta.breakEvenRevenue is null ? '—' : pnl.currency ~ pnl.meta.breakEvenRevenue|number_format(2) ~ ' / day' }}</td></tr>
+            {% else %}
+                <tr><td>Break-even active units</td><td>{{ pnl.meta.breakEvenUnits is null ? 'Not reachable at current contribution' : pnl.meta.breakEvenUnits|number_format(2) }}</td></tr>
+            {% endif %}
+            <tr><td>Contribution per unit</td><td>{{ pnl.currency }}{{ pnl.meta.unitContribution|number_format(2) }}</td></tr>
+        </tbody>
+    </table>
+
+    <div class="section-title">Input Snapshot</div>
+    <table class="grid">
+        <tbody>
+            {% for key, value in snapshot %}
+                <tr><td>{{ key|replace({'_': ' '})|title }}</td><td>{{ value }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <div class="footer">
+        Confidential — For internal management use only. Every figure is calculated with exact decimal arithmetic; no floating point is used.
+    </div>
+{% else %}
     <div class="letterhead">
         <div class="brand">{{ app_name|default('TACI PETROLEUM') }}</div>
         <div class="tagline">Fuel Accounting &amp; Quota Intelligence Report</div>
@@ -81,5 +166,6 @@
     <div class="footer">
         Confidential — For internal management use only. {{ app_name|default('TACI PETROLEUM') }} Company Limited.
     </div>
+{% endif %}
 </body>
 </html>

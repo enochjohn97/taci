@@ -3,13 +3,13 @@
 (function initPWA() {
   "use strict";
 
-  const ADMIN_ONLY = true; // PWA only for admin and subadmin
+  const ADMIN_ONLY = true; // PWA only for Super Admin and Sub Admin
 
-  // Check if user has admin/subadmin role (you can pass this from template)
-  const userRoles = window.userRoles || [];
+  // Roles are rendered by base.html.twig as window.userRoles.
+  const userRoles = Array.isArray(window.userRoles) ? window.userRoles : [];
   const isAdminOrSubAdmin =
     userRoles.includes("ROLE_SUPER_ADMIN") ||
-    userRoles.includes("ROLE_MANAGER");
+    userRoles.includes("ROLE_SUB_ADMIN");
 
   if (!isAdminOrSubAdmin && ADMIN_ONLY) {
     console.log("[PWA] PWA disabled for non-admin users");

@@ -246,10 +246,14 @@ class SettingsController extends AbstractController
     public function createSubAdmin(Request $request): Response
     {
         if ($request->isMethod('POST')) {
+            if (!$this->isCsrfTokenValid('create_sub_admin', $request->request->get('_token'))) {
+                $this->addFlash('error', 'Invalid CSRF token.');
+                return $this->redirectToRoute('app_settings_sub_admin_create');
+            }
+
             $data = $request->request->all();
             $username = trim($data['username'] ?? '');
             $email = trim($data['email'] ?? '');
-            $name = trim($data['name'] ?? '');
             $password = $data['password'] ?? '';
             $confirmPassword = $data['confirm_password'] ?? '';
 
@@ -257,7 +261,6 @@ class SettingsController extends AbstractController
             $errors = [];
             if (empty($username)) $errors[] = 'Username is required';
             if (empty($email)) $errors[] = 'Email is required';
-            if (empty($name)) $errors[] = 'Name is required';
             if (empty($password)) $errors[] = 'Password is required';
             if ($password !== $confirmPassword) $errors[] = 'Passwords do not match';
             if (strlen($password) < 8) $errors[] = 'Password must be at least 8 characters';

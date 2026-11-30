@@ -11,10 +11,10 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="{{ app_name }}">
     
-    <!-- PWA Manifest -->
-    <link rel="manifest" href="/manifest.json">
-    <link rel="icon" type="image/png" sizes="192x192" href="{{ asset('images/icon-192x192.png') }}">
-    <link rel="apple-touch-icon" href="{{ asset('images/icon-192x192.png') }}">
+    <!-- PWA Manifest (served by app_manifest, no static file needed) -->
+    <link rel="manifest" href="{{ path('app_manifest') }}">
+    <link rel="icon" type="image/png" href="{{ asset('images/tacilogo.png') }}">
+    <link rel="apple-touch-icon" href="{{ asset('images/tacilogo.png') }}">
     
     <title>{% block title %}{{ app_name }} - Management System{% endblock %}</title>
     
@@ -987,6 +987,9 @@
     
     <!-- PWA Initialization (Admin/SubAdmin only) -->
     {% if app.user and ('ROLE_SUPER_ADMIN' in app.user.roles or 'ROLE_SUB_ADMIN' in app.user.roles) %}
+    <script>
+        window.userRoles = {{ app.user is not null ? app.user.roles|json_encode|raw : '[]'|raw }};
+    </script>
     <script src="{{ asset('js/pwa-init.js') }}"></script>
     {% endif %}
     

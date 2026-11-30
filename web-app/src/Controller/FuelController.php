@@ -3,16 +3,26 @@
 
 namespace App\Controller;
 
+use App\Entity\AuditLog;
 use App\Entity\FuelEntry;
 use App\Entity\FuelQuotaReport;
 use App\Service\FuelAnalyticsService;
 use App\Service\FuelQuotaService;
+use App\Service\FuelStockService;
 use Doctrine\ORM\EntityManagerInterface;
+use Dompdf\Dompdf;
+use Dompdf\Options as DompdfOptions;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
+use Symfony\Component\Filesystem\Filesystem;
+use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Http\Attribute\IsGranted;
+use Psr\Log\LoggerInterface;
+use Symfony\Component\Security\Csrf\CsrfToken;
+use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 
 /** Fuel ops: Super Admin full access; Sub Admin operational access (see sidebar). Delegates use ROLE_MANAGER and cannot access. */
 #[Route('/fuel')]
@@ -23,6 +33,9 @@ class FuelController extends AbstractController
         private EntityManagerInterface $em,
         private FuelQuotaService $fuelQuotaService,
         private FuelAnalyticsService $fuelAnalyticsService,
+        private FuelStockService $fuelStockService,
+        private CsrfTokenManagerInterface $csrfTokenManager,
+        private LoggerInterface $logger,
     ) {}
 
     #[Route('', name: 'app_fuel_dashboard')]
@@ -67,8 +80,23 @@ class FuelController extends AbstractController
             $entry->setAttendant((string) $data['attendant']);
             $entry->setEnteredBy($this->getUser());
 
-            $this->em->persist($entry);
-            $this->em->flush();
+            $user = $this->getUser();
+            if (!$user instanceof \App\Entity\User) {
+                return $this->json(['error' => 'Authentication required.'], 401);
+            }
+
+            // Entry + fuel ledger movement commit together (the ledger read locks the row).
+            $this->em->wrapInTransaction(function () use ($entry, $user): void {
+                $this->em->persist($entry);
+                $this->em->flush();
+
+                $this->fuelStockService->recordReceipt(
+                    $entry->getFuelType(),
+                    $entry->getLiterQuantity(),
+                    $user,
+                    'ENTRY#' . $entry->getId(),
+                );
+            });
 
             return $this->json(['success' => true, 'entryId' => $entry->getId()]);
         }
@@ -193,7 +221,226 @@ class FuelController extends AbstractController
         return $this->json([
             'unitPrice' => $latestEntry->getUnitPrice(),
             'lastUpdated' => $latestEntry->getCreatedAt(),
-            'updatedBy' => $latestEntry->getEnteredBy()->getUsername(),
+            'updatedBy' => $latestEntry->getEnteredBy()?->getUsername(),
         ]);
+    }
+
+    // =====================================================================
+    // Fuel Capacity Profit & Loss (Super Admin + Sub Admin only)
+    // =====================================================================
+
+    /**
+     * Compute the P&L used by the modal. Accepts JSON or form-encoded input.
+     */
+    #[Route('/pnl/compute', name: 'app_fuel_pnl_compute', methods: ['POST'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
+    public function computePnl(Request $request): JsonResponse
+    {
+        if (!$this->isPnlRequestAuthorised($request)) {
+            return $this->json(['ok' => false, 'errors' => ['Your session token expired. Reload the page and try again.']], Response::HTTP_FORBIDDEN);
+        }
+
+        try {
+            $result = $this->fuelAnalyticsService->calculateFuelPnl($this->pnlInput($request));
+        } catch (\Throwable $e) {
+            return $this->json(['ok' => false, 'errors' => [$e->getMessage()]], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        return $this->json($result, $result['ok'] ? Response::HTTP_OK : Response::HTTP_UNPROCESSABLE_ENTITY);
+    }
+
+    /**
+     * Download PDF: streams a generated PDF straight to the device.
+     */
+    #[Route('/pnl/pdf/download', name: 'app_fuel_pnl_download_pdf', methods: ['POST'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
+    public function downloadPnlPdf(Request $request): Response
+    {
+        if (!$this->isPnlRequestAuthorised($request)) {
+            throw $this->createAccessDeniedException('Invalid session token.');
+        }
+
+        try {
+            $result = $this->fuelAnalyticsService->calculateFuelPnl($this->pnlInput($request));
+        } catch (\Throwable $e) {
+            return new Response($e->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY, ['Content-Type' => 'text/plain']);
+        }
+
+        if (!$result['ok']) {
+            return new Response(implode("\n", $result['errors']), Response::HTTP_UNPROCESSABLE_ENTITY, ['Content-Type' => 'text/plain']);
+        }
+
+        $pdf = $this->renderPnlPdf($result['data']);
+        $filename = $this->pnlFilename($result['data'], 'pdf');
+
+        return new Response($pdf, Response::HTTP_OK, [
+            'Content-Type' => 'application/pdf',
+            'Content-Disposition' => HeaderUtils::makeDisposition(HeaderUtils::DISPOSITION_ATTACHMENT, $filename),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    }
+
+    /**
+     * Save PDF: stores the report privately and records an audit entry with
+     * the input snapshot, rollups, file size and SHA-256 checksum.
+     */
+    #[Route('/pnl/report', name: 'app_fuel_pnl_save', methods: ['POST'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
+    public function savePnlReport(Request $request): JsonResponse
+    {
+        if (!$this->isPnlRequestAuthorised($request)) {
+            return $this->json(['ok' => false, 'errors' => ['Your session token expired. Reload the page and try again.']], Response::HTTP_FORBIDDEN);
+        }
+
+        /** @var \App\Entity\User $user */
+        $user = $this->getUser();
+
+        try {
+            $result = $this->fuelAnalyticsService->calculateFuelPnl($this->pnlInput($request));
+            if (!$result['ok']) {
+                return $this->json(['ok' => false, 'errors' => $result['errors']], Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+
+            $data = $result['data'];
+            $pdf = $this->renderPnlPdf($data);
+            $checksum = hash('sha256', $pdf);
+            $filename = $this->pnlFilename($data, 'pdf');
+            $relativePath = sprintf('pnl-reports/%s/%s', (new \DateTimeImmutable())->format('Y/m'), $filename);
+            $absolutePath = $this->getParameter('kernel.project_dir') . '/var/' . $relativePath;
+
+            (new Filesystem())->dumpFile($absolutePath, $pdf);
+
+            $audit = new AuditLog();
+            $audit->setUser($user);
+            $audit->setAction('pnl_report_saved');
+            $audit->setModule('fuel_pnl');
+            $audit->setDescription(sprintf('Fuel P&L report saved (%s model)', $data['model']));
+            $audit->setNewValues(json_encode([
+                'snapshot' => $result['snapshot'],
+                'totals' => [
+                    'day' => $data['day'],
+                    'week' => $data['week'],
+                    'month' => $data['month'],
+                ],
+                'meta' => $data['meta'],
+                'file' => [
+                    'path' => $relativePath,
+                    'filename' => $filename,
+                    'size' => (int) filesize($absolutePath),
+                    'sha256' => $checksum,
+                ],
+            ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
+            $audit->setIpAddress($request->getClientIp());
+            $audit->setUserAgent(substr((string) $request->headers->get('User-Agent'), 0, 490));
+
+            $this->em->persist($audit);
+            $this->em->flush();
+
+            return $this->json([
+                'ok' => true,
+                'id' => $audit->getId(),
+                'filename' => $filename,
+                'size' => (int) filesize($absolutePath),
+                'sha256' => $checksum,
+                'downloadUrl' => $this->generateUrl('app_fuel_pnl_saved_pdf', ['id' => $audit->getId()]),
+            ], Response::HTTP_CREATED);
+        } catch (\Throwable $e) {
+            $this->loggerError($e);
+
+            return $this->json(['ok' => false, 'errors' => ['The report could not be saved. Please try again.']], Response::HTTP_INTERNAL_SERVER_ERROR);
+        }
+    }
+
+    /**
+     * Reopen a saved report (checksum verified before streaming).
+     */
+    #[Route('/pnl/report/{id}/pdf', name: 'app_fuel_pnl_saved_pdf', methods: ['GET'], requirements: ['id' => '\d+'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
+    public function downloadSavedPnlReport(int $id): Response
+    {
+        $audit = $this->em->getRepository(AuditLog::class)->find($id);
+        if (!$audit || $audit->getModule() !== 'fuel_pnl' || $audit->getAction() !== 'pnl_report_saved') {
+            throw $this->createNotFoundException('Report not found.');
+        }
+
+        $payload = json_decode((string) $audit->getNewValues(), true);
+        $file = $payload['file'] ?? null;
+        if (!is_array($file) || !isset($file['path'], $file['filename'], $file['sha256'])) {
+            throw $this->createNotFoundException('Report metadata is incomplete.');
+        }
+
+        $absolutePath = $this->getParameter('kernel.project_dir') . '/var/' . ltrim((string) $file['path'], '/');
+        if (!is_file($absolutePath)) {
+            throw $this->createNotFoundException('The stored report file is no longer available.');
+        }
+
+        $checksum = hash_file('sha256', $absolutePath);
+        if (!hash_equals((string) $file['sha256'], (string) $checksum)) {
+            throw new \RuntimeException('Stored report failed its integrity check (SHA-256 mismatch).');
+        }
+
+        return $this->file($absolutePath, (string) $file['filename'], 'inline');
+    }
+
+    private function pnlInput(Request $request): array
+    {
+        $payload = $request->request->all();
+
+        if ($payload === []) {
+            $decoded = json_decode((string) $request->getContent(), true);
+            if (is_array($decoded)) {
+                $payload = $decoded;
+            }
+        }
+
+        unset($payload['_token']);
+
+        return $payload;
+    }
+
+    private function isPnlRequestAuthorised(Request $request): bool
+    {
+        $token = (string) ($request->headers->get('X-CSRF-Token') ?? $request->request->get('_token', ''));
+
+        return $token !== '' && $this->csrfTokenManager->isTokenValid(new CsrfToken('fuel_pnl', $token));
+    }
+
+    private function renderPnlPdf(array $data): string
+    {
+        $html = $this->renderView('fuel/quota-report-pdf.html.twig', [
+            'pnl' => $data,
+            'snapshot' => $data['snapshot'] ?? [],
+            'enteredBy' => $this->getUser()?->getUserIdentifier(),
+        ]);
+
+        $options = new DompdfOptions();
+        $options->set('isRemoteEnabled', false);
+        $options->set('isHtml5ParserEnabled', true);
+        $options->set('defaultFont', 'DejaVu Sans');
+        $options->set('chroot', $this->getParameter('kernel.project_dir'));
+
+        $dompdf = new Dompdf($options);
+        $dompdf->loadHtml($html, 'UTF-8');
+        $dompdf->setPaper('A4', 'portrait');
+        $dompdf->render();
+
+        return (string) $dompdf->output();
+    }
+
+    private function pnlFilename(array $data, string $extension): string
+    {
+        return sprintf(
+            'taci-fuel-pnl-%s-%s-%s.%s',
+            $data['model'],
+            preg_replace('/[^0-9]/', '', (string) ($data['generatedAt'] ?? '')) ?: date('YmdHis'),
+            bin2hex(random_bytes(3)),
+            $extension,
+        );
+    }
+
+    private function loggerError(\Throwable $e): void
+    {
+        $this->logger->error('Fuel P&L failure: ' . $e->getMessage(), ['exception' => $e]);
     }
 }

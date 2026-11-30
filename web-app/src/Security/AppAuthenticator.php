@@ -113,6 +113,7 @@ class AppAuthenticator extends AbstractLoginFormAuthenticator
             'super-admin' => 'app_dashboard_super_admin',
             'sub-admin'   => 'app_dashboard_sub_admin',
             'manager'     => 'app_dashboard_manager',
+            'staff'       => 'app_dashboard_staff',
         ];
 
         if ($selectedRole && isset($roleRouteMap[$selectedRole])) {
@@ -129,6 +130,9 @@ class AppAuthenticator extends AbstractLoginFormAuthenticator
         }
         if (in_array('ROLE_MANAGER', $roles, true)) {
             return new RedirectResponse($this->urlGenerator->generate('app_dashboard_manager'));
+        }
+        if (in_array('ROLE_STAFF', $roles, true)) {
+            return new RedirectResponse($this->urlGenerator->generate('app_dashboard_staff'));
         }
 
         return new RedirectResponse($this->urlGenerator->generate('app_role_select'));

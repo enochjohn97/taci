@@ -8,6 +8,7 @@ use App\Entity\Sale;
 use App\Entity\Product;
 use App\Entity\FuelEntry;
 use App\Entity\Notification;
+use App\Entity\Shift;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -35,6 +36,9 @@ class DashboardController extends AbstractController
         }
         if (in_array('ROLE_MANAGER', $roles, true)) {
             return $this->redirectToRoute('app_dashboard_manager');
+        }
+        if (in_array('ROLE_STAFF', $roles, true)) {
+            return $this->redirectToRoute('app_dashboard_staff');
         }
 
         return $this->redirectToRoute('app_role_select');
@@ -197,6 +201,17 @@ class DashboardController extends AbstractController
 
         $data = $this->getDashboardData($this->getUser(), 'operational', 'manager');
         return $this->render('dashboard/index.html.twig', $data);
+    }
+
+    #[Route('/staff', name: 'app_dashboard_staff')]
+    #[IsGranted('ROLE_STAFF')]
+    public function staffDashboard(): Response
+    {
+        $shifts = $this->em->getRepository(Shift::class)->findBy(['isActive' => true], ['startTime' => 'ASC']);
+
+        return $this->render('staff/dashboard.html.twig', [
+            'shifts' => $shifts,
+        ]);
     }
 
     #[Route('/analytics', name: 'app_analytics')]

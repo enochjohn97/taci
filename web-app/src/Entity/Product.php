@@ -39,6 +39,13 @@ class Product
     #[ORM\Column(type: 'float', nullable: true)]
     private ?float $costPrice = null;
 
+    /**
+     * PMS / AGO / DPK / LPG when this product is dispensed fuel (sold in litres
+     * and deducted from the fuel stock ledger). Null for dry goods.
+     */
+    #[ORM\Column(type: 'string', length: 20, nullable: true)]
+    private ?string $fuelType = null;
+
     #[ORM\Column(type: 'string', length: 255, nullable: true)]
     private ?string $imagePath = null;
 
@@ -172,6 +179,23 @@ class Product
     {
         $this->updatedAt = $updatedAt;
         return $this;
+    }
+
+    public function getFuelType(): ?string
+    {
+        return $this->fuelType;
+    }
+
+    public function setFuelType(?string $fuelType): self
+    {
+        $this->fuelType = $fuelType !== null ? strtoupper(trim($fuelType)) : null;
+
+        return $this;
+    }
+
+    public function isFuel(): bool
+    {
+        return $this->fuelType !== null;
     }
 
     public function isLowStock(): bool

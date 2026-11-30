@@ -1,6 +1,6 @@
 {% extends 'base.html.twig' %}
 {% block title %}Transactions{% endblock %}
-{% block body %}
+{% block content %}
 <div class="container">
     <h3 class="d-flex justify-content-between align-items-center">Transactions
         <div>
@@ -8,7 +8,6 @@
         </div>
     </h3>
 
-    <form id="transactions-form">
     <table class="table">
         <thead>
             <tr>
@@ -28,7 +27,7 @@
                     <td>{{ s.getId() }}</td>
                     <td>{{ s.getCashier().getUsername() }}</td>
                     <td>₦{{ s.getTotalAmount()|number_format(2, '.', ',') }}</td>
-                    <td>{{ s.getStatus() }}</td>
+                    <td class="sale-status">{{ s.getStatus() }}</td>
                     <td>{{ s.getCreatedAt().format('Y-m-d H:i') }}</td>
                     <td>
                         {% if s.getStatus() == 'completed' %}
@@ -45,13 +44,17 @@
                         {% endif %}
                         {% if is_granted('ROLE_SUPER_ADMIN') %}
                             <a href="{{ path('admin_transaction_edit', {'id': s.getId()}) }}" class="btn btn-sm btn-outline-primary">Edit</a>
+                            {% if s.getStatus() == 'completed' and s.getShift() and not s.getShift().isOpen() %}
+                                <button type="button" class="btn btn-sm btn-outline-danger refund-sale"
+                                        data-url="{{ path('app_pos_refund', {'id': s.getId()}) }}"
+                                        data-token="{{ csrf_token('pos') }}">Refund</button>
+                            {% endif %}
                         {% endif %}
                     </td>
                 </tr>
             {% endfor %}
         </tbody>
     </table>
-    </form>
 </div>
 
 {% block extra_scripts %}
@@ -85,6 +88,30 @@ document.getElementById('export-selected').addEventListener('click', function(){
         a.click();
         a.remove();
     }).catch(err => { console.error(err); toast.error('Export failed') });
+});
+
+document.querySelectorAll('.refund-sale').forEach(function(button) {
+    button.addEventListener('click', async function() {
+        if (!confirm('Refund this sale and restore its stock?')) return;
+        button.disabled = true;
+        try {
+            const response = await fetch(button.dataset.url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRF-Token': button.dataset.token
+                }
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.error || 'Refund failed.');
+            button.closest('tr').querySelector('.sale-status').textContent = 'refunded';
+            button.remove();
+        } catch (error) {
+            button.disabled = false;
+            alert(error.message || 'Refund failed.');
+        }
+    });
 });
 </script>
 {% endblock %}

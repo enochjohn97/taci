@@ -188,8 +188,8 @@ class SupplierController extends AbstractController
         ]);
     }
 
-    #[\Route('/supplier/{supplierId}/invoice/{invoiceId}/pdf', name: 'inventory_supplier_invoice_pdf', methods: ['GET'])]
-    #[\IsGranted('ROLE_SUB_ADMIN')]
+    #[Route('/supplier/{supplierId}/invoice/{invoiceId}/pdf', name: 'inventory_supplier_invoice_pdf', methods: ['GET'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
     public function invoicePdf(int $supplierId, int $invoiceId): Response
     {
         $inv = $this->em->getRepository(\App\Entity\Invoice::class)->find($invoiceId);
@@ -217,8 +217,8 @@ class SupplierController extends AbstractController
         return $response;
     }
 
-    #[\Route('/delivery/{id}/update', name: 'inventory_delivery_update', methods: ['POST'])]
-    #[\IsGranted('ROLE_SUB_ADMIN')]
+    #[Route('/delivery/{id}/update', name: 'inventory_delivery_update', methods: ['POST'])]
+    #[IsGranted('ROLE_SUB_ADMIN')]
     public function updateDeliveryStatus(\App\Entity\Delivery $delivery, Request $request): JsonResponse
     {
         $status = $request->request->get('status');

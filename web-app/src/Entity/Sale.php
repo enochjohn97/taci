@@ -3,15 +3,17 @@
 
 namespace App\Entity;
 
+use App\Repository\SaleRepository;
+use App\Service\Money;
 use Doctrine\Common\Collections\ArrayCollection;
 use Doctrine\Common\Collections\Collection;
 use Doctrine\ORM\Mapping as ORM;
-use App\Repository\SaleRepository;
 
 #[ORM\Entity(repositoryClass: SaleRepository::class)]
 #[ORM\Table(name: '`sales`')]
 #[ORM\Index(columns: ['cashier_id'], name: 'idx_cashier')]
 #[ORM\Index(columns: ['created_at'], name: 'idx_created_at')]
+#[ORM\Index(columns: ['pos_shift_id'], name: 'idx_sales_pos_shift')]
 class Sale
 {
     #[ORM\Id]
@@ -23,20 +25,32 @@ class Sale
     #[ORM\JoinColumn(nullable: false, onDelete: 'CASCADE')]
     private User $cashier;
 
-    #[ORM\Column(type: 'float')]
-    private float $totalAmount;
+    #[ORM\ManyToOne(targetEntity: User::class)]
+    #[ORM\JoinColumn(name: 'customer_id', nullable: true, onDelete: 'SET NULL')]
+    private ?User $customer = null;
 
-    #[ORM\Column(type: 'float')]
-    private float $discountAmount = 0;
+    /** Exact decimal string, NUMERIC(19,4). */
+    #[ORM\Column(type: 'decimal', precision: 19, scale: 4)]
+    private string $totalAmount = '0.0000';
 
-    #[ORM\Column(type: 'float')]
-    private float $loyaltyPointsUsed = 0;
+    /** Exact decimal string, NUMERIC(19,4). */
+    #[ORM\Column(type: 'decimal', precision: 19, scale: 4)]
+    private string $discountAmount = '0.0000';
+
+    /** Exact decimal string, NUMERIC(19,4). */
+    #[ORM\Column(type: 'decimal', precision: 19, scale: 4)]
+    private string $loyaltyPointsUsed = '0.0000';
 
     #[ORM\Column(type: 'string', length: 50)]
-    private string $paymentMethod; // cash, card, transfer, ussd
+    private string $paymentMethod; // cash, card, transfer, pos, paystack
 
     #[ORM\Column(type: 'string', length: 50, options: ['default' => 'completed'])]
     private string $status = 'completed'; // completed, voided, refunded
+
+    /** The till session the sale belongs to. Nullable for historical sales. */
+    #[ORM\ManyToOne(targetEntity: PosShift::class, inversedBy: 'sales')]
+    #[ORM\JoinColumn(name: 'pos_shift_id', nullable: true, onDelete: 'SET NULL')]
+    private ?PosShift $shift = null;
 
     #[ORM\OneToMany(mappedBy: 'sale', targetEntity: SaleItem::class, cascade: ['persist', 'remove'])]
     private Collection $items;
@@ -73,36 +87,47 @@ class Sale
         return $this;
     }
 
-    public function getTotalAmount(): float
+    public function getCustomer(): ?User
+    {
+        return $this->customer;
+    }
+
+    public function setCustomer(?User $customer): self
+    {
+        $this->customer = $customer;
+        return $this;
+    }
+
+    public function getTotalAmount(): string
     {
         return $this->totalAmount;
     }
 
-    public function setTotalAmount(float $totalAmount): self
+    public function setTotalAmount(mixed $totalAmount): self
     {
-        $this->totalAmount = $totalAmount;
+        $this->totalAmount = Money::normalise($totalAmount);
         return $this;
     }
 
-    public function getDiscountAmount(): float
+    public function getDiscountAmount(): string
     {
         return $this->discountAmount;
     }
 
-    public function setDiscountAmount(float $discountAmount): self
+    public function setDiscountAmount(mixed $discountAmount): self
     {
-        $this->discountAmount = $discountAmount;
+        $this->discountAmount = Money::normalise($discountAmount);
         return $this;
     }
 
-    public function getLoyaltyPointsUsed(): float
+    public function getLoyaltyPointsUsed(): string
     {
         return $this->loyaltyPointsUsed;
     }
 
-    public function setLoyaltyPointsUsed(float $loyaltyPointsUsed): self
+    public function setLoyaltyPointsUsed(mixed $loyaltyPointsUsed): self
     {
-        $this->loyaltyPointsUsed = $loyaltyPointsUsed;
+        $this->loyaltyPointsUsed = Money::normalise($loyaltyPointsUsed);
         return $this;
     }
 
@@ -128,6 +153,17 @@ class Sale
         return $this;
     }
 
+    public function getShift(): ?PosShift
+    {
+        return $this->shift;
+    }
+
+    public function setShift(?PosShift $shift): self
+    {
+        $this->shift = $shift;
+        return $this;
+    }
+
     public function getItems(): Collection
     {
         return $this->items;
@@ -144,10 +180,8 @@ class Sale
 
     public function removeItem(SaleItem $item): self
     {
-        if ($this->items->removeElement($item)) {
-            if ($item->getSale() === $this) {
-                $item->setSale(null);
-            }
+        if ($this->items->removeElement($item) && $item->getSale() === $this) {
+            $item->setSale(null);
         }
         return $this;
     }
@@ -179,13 +213,28 @@ class Sale
         return $this;
     }
 
-    public function getNetAmount(): float
+    /**
+     * Net amount after discount, as an exact decimal string.
+     */
+    public function getNetAmount(): string
     {
-        return $this->totalAmount - $this->discountAmount;
+        return Money::sub($this->totalAmount, $this->discountAmount);
     }
 
     public function getItemCount(): int
     {
         return $this->items->count();
+    }
+
+    /** True when any line sells fuel (litres), which touches the fuel ledger. */
+    public function hasFuelItems(): bool
+    {
+        foreach ($this->items as $item) {
+            if ($item->isFuel()) {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

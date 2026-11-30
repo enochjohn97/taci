@@ -6,7 +6,6 @@ namespace App\Controller;
 use App\Entity\User;
 use App\Entity\UserRole;
 use App\Entity\PasswordReset;
-use App\Form\LoginFormType;
 use App\Repository\UserRepository;
 use Doctrine\ORM\EntityManagerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
@@ -68,7 +67,7 @@ class AuthController extends AbstractController
         }
 
         $normalizedRole = str_replace('_', '-', strtolower($requestedRole));
-        $validRoles = ['super-admin', 'sub-admin', 'manager'];
+        $validRoles = ['super-admin', 'sub-admin', 'manager', 'staff'];
         if (!in_array($normalizedRole, $validRoles, true)) {
             return $this->redirectToRoute('app_role_select');
         }
@@ -77,7 +76,7 @@ class AuthController extends AbstractController
             'super-admin' => 'Super Admin',
             'sub-admin' => 'Sub Admin',
             'manager' => 'Manager',
-           
+            'staff' => 'Staff',
         };
 
         $hasDelegates = (bool) count($this->userRepository->findByRole(UserRole::ROLE_MANAGER->value));

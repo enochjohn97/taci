@@ -1,0 +1,236 @@
+{# Fuel Capacity P&L modal. Endpoints and the CSRF token are handed to
+   public/js/fuel-pnl.js through data attributes so the asset stays static. #}
+{% if is_granted('ROLE_SUB_ADMIN') %}
+<div class="modal fade" id="fuelPnlModal" tabindex="-1" aria-labelledby="fuelPnlModalLabel" aria-hidden="true"
+     data-pnl-endpoint-compute="{{ path('app_fuel_pnl_compute') }}"
+     data-pnl-endpoint-download="{{ path('app_fuel_pnl_download_pdf') }}"
+     data-pnl-endpoint-save="{{ path('app_fuel_pnl_save') }}"
+     data-pnl-csrf="{{ csrf_token('fuel_pnl') }}">
+    <div class="modal-dialog modal-xl modal-dialog-scrollable modal-dialog-centered">
+        <div class="modal-content border-0 shadow-lg" style="border-radius: 1.25rem; overflow: hidden;">
+            <div class="modal-header align-items-center" style="background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%); color: #fff;">
+                <div>
+                    <h5 class="modal-title mb-0 fw-bold" id="fuelPnlModalLabel"><i class="bi bi-calculator me-2"></i>Fuel Capacity P&amp;L Calculator</h5>
+                    <div class="small opacity-75">Super Admin / Sub Admin only &middot; exact decimal arithmetic</div>
+                </div>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Close"></button>
+            </div>
+            <div class="modal-body p-4" style="background: var(--bg-page);">
+                <div class="row g-4">
+                    <div class="col-lg-5 pnl-form">
+                        <form id="fuelPnlForm" novalidate>
+                            <div class="btn-group w-100 mb-3" role="group" aria-label="Business model">
+                                <input type="radio" class="btn-check" name="model" id="pnlModelResale" value="resale" checked>
+                                <label class="btn btn-outline-primary" for="pnlModelResale"><i class="bi bi-shop me-1"></i>Resale / Distribution</label>
+                                <input type="radio" class="btn-check" name="model" id="pnlModelFleet" value="fleet">
+                                <label class="btn btn-outline-primary" for="pnlModelFleet"><i class="bi bi-truck me-1"></i>Fleet / Generator</label>
+                            </div>
+
+                            <div class="mb-3">
+                                <label class="form-label small fw-bold" for="pnlCapacity">Fuel capacity</label>
+                                <input type="text" inputmode="decimal" class="form-control" id="pnlCapacity" name="capacity" placeholder="e.g. 100,000 L or 100.00 L" required>
+                                <div class="form-text">Commas, units and separators are normalised automatically.</div>
+                            </div>
+
+                            <div class="row g-2 mb-3">
+                                <div class="col-6">
+                                    <label class="form-label small fw-bold" for="pnlPurchase">Purchase price / L (₦)</label>
+                                    <input type="text" inputmode="decimal" class="form-control" id="pnlPurchase" name="purchasePrice" placeholder="600.00">
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label small fw-bold" for="pnlSelling">Selling price / L (₦)</label>
+                                    <input type="text" inputmode="decimal" class="form-control" id="pnlSelling" name="sellingPrice" placeholder="720.00">
+                                </div>
+                            </div>
+
+                            <fieldset id="pnlResaleFields" class="border-0 p-0 m-0">
+                                <div class="row g-2 mb-2">
+                                    <div class="col-7">
+                                        <label class="form-label small fw-bold" for="pnlVolumeMode">Daily volume basis</label>
+                                        <select class="form-select" id="pnlVolumeMode" name="volumeMode">
+                                            <option value="turnover">Turnover % of capacity</option>
+                                            <option value="volume">Explicit daily litres</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-5">
+                                        <label class="form-label small fw-bold" for="pnlTurnover">Turnover %</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlTurnover" name="turnoverPct" value="100">
+                                    </div>
+                                </div>
+                                <div class="mb-2" id="pnlDailySoldWrap" hidden>
+                                    <label class="form-label small fw-bold" for="pnlDailySold">Daily sold volume (L)</label>
+                                    <input type="text" inputmode="decimal" class="form-control" id="pnlDailySold" name="dailySoldVolume" placeholder="e.g. 12,500 L" disabled>
+                                </div>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlShrinkage">Shrinkage %</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlShrinkage" name="shrinkagePct" value="0.5">
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlHaulage">Haulage / L (₦)</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlHaulage" name="haulagePerLitre" value="0">
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlVariable">Variable OPEX / L (₦)</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlVariable" name="variableOpexPerLitre" value="0">
+                                    </div>
+                                </div>
+                            </fieldset>
+
+                            <fieldset id="pnlFleetFields" class="border-0 p-0 m-0" hidden>
+                                <div class="row g-2 mb-2">
+                                    <div class="col-7">
+                                        <label class="form-label small fw-bold" for="pnlUsageUnit">Usage basis</label>
+                                        <select class="form-select" id="pnlUsageUnit" name="usageUnit" disabled>
+                                            <option value="hour">Hours run</option>
+                                            <option value="km">Kilometres</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-5">
+                                        <label class="form-label small fw-bold" for="pnlBurnRate">Burn rate / unit</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlBurnRate" name="burnRate" placeholder="12.5" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlHoursPerDay">Hours / day</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlHoursPerDay" name="hoursPerDay" value="10" disabled>
+                                    </div>
+                                    <div class="col-6" id="pnlKmWrap" hidden>
+                                        <label class="form-label small fw-bold" for="pnlKmPerDay">Km / day</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlKmPerDay" name="kmPerDay" value="200" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlUnits">Active units</label>
+                                        <input type="text" inputmode="numeric" class="form-control" id="pnlUnits" name="activeUnits" value="1" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlTopUp">Top-up surcharge %</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlTopUp" name="topUpSurchargePct" value="0" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlMaintenance">Maintenance / day (₦)</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlMaintenance" name="maintenancePerDay" value="0" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlRevenueUnit">Revenue billed per</label>
+                                        <select class="form-select" id="pnlRevenueUnit" name="revenueUnit" disabled>
+                                            <option value="day">Day</option>
+                                            <option value="hour">Hour</option>
+                                            <option value="km">Kilometre</option>
+                                            <option value="trip">Trip</option>
+                                        </select>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlRevenueRate">Revenue value (₦)</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlRevenueRate" name="revenueRate" placeholder="150000" disabled>
+                                    </div>
+                                    <div class="col-6">
+                                        <label class="form-label small fw-bold" for="pnlTrips">Trips / day</label>
+                                        <input type="text" inputmode="decimal" class="form-control" id="pnlTrips" name="tripsPerDay" value="1" disabled>
+                                    </div>
+                                </div>
+                            </fieldset>
+
+                            <div class="row g-2 mb-2">
+                                <div class="col-6">
+                                    <label class="form-label small fw-bold" for="pnlFixedDaily">Fixed OPEX / day (₦)</label>
+                                    <input type="text" inputmode="decimal" class="form-control" id="pnlFixedDaily" name="fixedDailyOpex" value="0">
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label small fw-bold" for="pnlFixedMonthly">Fixed OPEX / month (₦)</label>
+                                    <input type="text" inputmode="decimal" class="form-control" id="pnlFixedMonthly" name="fixedMonthlyOpex" value="0">
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small fw-bold" for="pnlOpDays">Days / week</label>
+                                    <select class="form-select" id="pnlOpDays" name="operatingDaysPerWeek">
+                                        {% for d in 1..7 %}<option value="{{ d }}"{{ d == 7 ? ' selected' : '' }}>{{ d }}</option>{% endfor %}
+                                    </select>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small fw-bold" for="pnlMonthMode">Month basis</label>
+                                    <select class="form-select" id="pnlMonthMode" name="monthMode">
+                                        <option value="weeks">4.3333 weeks</option>
+                                        <option value="calendar">Calendar days</option>
+                                    </select>
+                                </div>
+                                <div class="col-4">
+                                    <label class="form-label small fw-bold" for="pnlCalendarDays">Days in month</label>
+                                    <input type="text" inputmode="numeric" class="form-control" id="pnlCalendarDays" name="calendarDays" value="{{ 'now'|date('t') }}">
+                                </div>
+                            </div>
+
+                            <button type="submit" class="btn btn-primary w-100 mt-2" id="pnlComputeBtn">
+                                <i class="bi bi-calculator me-2"></i>Calculate P&amp;L
+                            </button>
+                        </form>
+                    </div>
+
+                    <div class="col-lg-7">
+                        <div id="pnlAlert" class="alert alert-danger d-none" role="alert"></div>
+                        <div id="pnlEmpty" class="d-flex flex-column align-items-center justify-content-center text-center h-100 rounded-4 p-5" style="background: var(--bg-card); color: var(--text-muted);">
+                            <i class="bi bi-graph-up-arrow fs-1 mb-2" style="color: var(--primary);"></i>
+                            <div class="fw-semibold" style="color: var(--text-main);">Nothing calculated yet</div>
+                            <div class="small">Enter capacity and pricing, then calculate to see day / week / month profit.</div>
+                        </div>
+                        <div id="pnlResultArea" class="d-none">
+                            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 pnl-no-print">
+                                <div id="pnlBadge"></div>
+                                <div class="d-flex gap-2">
+                                    <button type="button" class="btn btn-sm btn-outline-primary" id="pnlPrintBtn"><i class="bi bi-printer me-1"></i>Print</button>
+                                    <button type="button" class="btn btn-sm btn-outline-dark" id="pnlSaveBtn"><i class="bi bi-archive me-1"></i>Save PDF</button>
+                                    <button type="button" class="btn btn-sm btn-primary" id="pnlDownloadBtn"><i class="bi bi-file-earmark-pdf me-1"></i>Download PDF</button>
+                                </div>
+                            </div>
+                            <div id="pnlSavedNote" class="small mb-2 d-none" style="color: var(--text-muted);"></div>
+                            <div class="row g-3">
+                                <div class="col-12">
+                                    <div class="p-3 rounded-4" style="background: var(--bg-card); box-shadow: var(--shadow-card);">
+                                        <div class="fw-bold mb-2" style="color: var(--text-main);">Period comparison</div>
+                                        <canvas id="pnlPeriodChart" height="150" aria-label="Revenue, total cost and net profit by period"></canvas>
+                                    </div>
+                                </div>
+                                <div class="col-md-5">
+                                    <div class="p-3 rounded-4 h-100" style="background: var(--bg-card); box-shadow: var(--shadow-card);">
+                                        <div class="fw-bold mb-2" style="color: var(--text-main);">Daily cost breakdown</div>
+                                        <canvas id="pnlBreakdownChart" height="180" aria-label="Daily cost breakdown"></canvas>
+                                    </div>
+                                </div>
+                                <div class="col-md-7">
+                                    <div class="p-3 rounded-4 h-100" style="background: var(--bg-card); box-shadow: var(--shadow-card);">
+                                        <div class="fw-bold mb-2" style="color: var(--text-main);">Key metrics</div>
+                                        <div id="pnlMetrics" class="row g-2"></div>
+                                    </div>
+                                </div>
+                                <div class="col-12">
+                                    <div class="p-3 rounded-4 table-responsive" style="background: var(--bg-card); box-shadow: var(--shadow-card);">
+                                        <div class="fw-bold mb-2" style="color: var(--text-main);">Line-item summary</div>
+                                        <table class="table table-sm align-middle mb-0">
+                                            <thead><tr><th>Line item</th><th class="text-end">Per day</th><th class="text-end">Per week</th><th class="text-end">Per month</th></tr></thead>
+                                            <tbody id="pnlSummaryBody"></tbody>
+                                        </table>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<style>
+    @media print {
+        body.pnl-print-active * { visibility: hidden !important; }
+        body.pnl-print-active #pnlResultArea, body.pnl-print-active #pnlResultArea * { visibility: visible !important; }
+        body.pnl-print-active #pnlResultArea { position: absolute; left: 0; top: 0; width: 100%; }
+        body.pnl-print-active .pnl-no-print, body.pnl-print-active .modal-backdrop { display: none !important; }
+        body.pnl-print-active .modal { position: static !important; overflow: visible !important; }
+        body.pnl-print-active .modal-dialog { max-width: 100% !important; margin: 0 !important; }
+        body.pnl-print-active .modal-content { box-shadow: none !important; border: 0 !important; }
+        body.pnl-print-active .modal-header, body.pnl-print-active .modal-body > .row > .pnl-form { display: none !important; }
+        body.pnl-print-active.modal-open { overflow: visible !important; }
+    }
+</style>
+
+<script src="{{ asset('js/fuel-pnl.js') }}" defer></script>
+{% endif %}

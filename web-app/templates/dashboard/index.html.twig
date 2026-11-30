@@ -969,6 +969,18 @@
                 </div>
             </div>
 
+            {% if is_granted('ROLE_SUB_ADMIN') %}
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-3 p-3 rounded-3" style="background: var(--bg-card); box-shadow: var(--shadow-card);">
+                <div>
+                    <div class="fw-bold" style="color: var(--text-main);">Fuel Capacity Profit &amp; Loss</div>
+                    <div class="small" style="color: var(--text-muted);">Exact-decimal P&amp;L for resale/distribution or fleet/generator use, with PDF export and auditable saved reports.</div>
+                </div>
+                <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#fuelPnlModal">
+                    <i class="bi bi-calculator me-2"></i>Open P&amp;L Calculator
+                </button>
+            </div>
+            {% endif %}
+
             <div class="card shadow-sm mb-4">
                 <div class="card-header d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <h5 class="mb-0"><i class="bi bi-bar-chart-line me-2"></i>Fuel Accounting Analytics</h5>
@@ -1311,6 +1323,8 @@
                 <div class="alert alert-info">No fuel entries yet. <a href="{{ path('app_fuel_entry_new') }}">Log your first entry</a>.</div>
             {% endif %}
 
+            {% include 'fuel/_pnl_modal.html.twig' %}
+
         {% elseif view_mode == 'fuel_entry' %}
             <div class="row justify-content-center">
                 <div class="col-lg-6">
@@ -1531,6 +1545,42 @@
         {# --- POS VIEWS --- #}
         {# ============================= #}
         {% elseif view_mode == 'pos_dashboard' or view_mode == 'pos_register' %}
+            {# Till session strip: a sale requires an open session #}
+            <div class="card shadow-sm mb-3 border-0" id="posShiftCard">
+                <div class="card-body py-3">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                        <div class="d-flex align-items-center gap-2">
+                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center" style="width:38px;height:38px;background:rgba(13,148,136,.12);">
+                                <i class="bi bi-clock-history text-primary"></i>
+                            </span>
+                            <div>
+                                <div class="fw-bold small" id="posShiftTitle">Till session</div>
+                                <div class="text-muted small" id="posShiftMeta">Checking session…</div>
+                            </div>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-end gap-2">
+                            <div id="posShiftOpenControls" class="d-flex align-items-end gap-2" hidden>
+                                <div>
+                                    <label class="small text-muted d-block" for="posShiftFloat">Opening float (₦)</label>
+                                    <input type="number" step="0.01" min="0" class="form-control form-control-sm" id="posShiftFloat" value="0">
+                                </div>
+                                <button class="btn btn-sm btn-primary" id="posShiftOpenBtn" type="button"><i class="bi bi-play-circle me-1"></i>Open shift</button>
+                            </div>
+                            <div id="posShiftCloseControls" class="d-flex flex-wrap align-items-end gap-2" hidden>
+                                <div>
+                                    <label class="small text-muted d-block" for="posShiftCounted">Counted cash (₦)</label>
+                                    <input type="number" step="0.01" min="0" class="form-control form-control-sm" id="posShiftCounted" value="0">
+                                </div>
+                                <div id="posShiftTankDips" class="d-flex flex-wrap align-items-end gap-2"></div>
+                                <button class="btn btn-sm btn-outline-danger" id="posShiftCloseBtn" type="button"><i class="bi bi-stop-circle me-1"></i>Close &amp; reconcile</button>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="posShiftMsg" class="small mt-2"></div>
+                    <div id="posShiftStats" class="row g-2 mt-2" hidden></div>
+                </div>
+            </div>
+
             <div class="row g-3">
                 {# Product Panel #}
                 <div class="col-lg-7">
@@ -1544,22 +1594,31 @@
                         <div class="card-body p-2">
                             <div class="row g-2" id="productGrid">
                                 {% for product in products %}
+                                    {# Fuel is sold by the litre from the fuel ledger, so it is never limited by dry-goods stock. #}
+                                    {% set sellable = product.isFuel or product.stockQuantity > 0 %}
                                     <div class="col-6 col-md-4 product-tile"
                                          data-name="{{ product.name|lower }}"
                                          data-id="{{ product.id }}"
                                          data-price="{{ product.unitPrice }}"
+                                         data-fuel="{{ product.isFuel ? 1 : 0 }}"
                                          data-stock="{{ product.stockQuantity }}">
-                                        <div class="card h-100 p-2 text-center border {{ product.stockQuantity <= 0 ? 'opacity-50' : '' }}"
-                                             style="cursor: {{ product.stockQuantity > 0 ? 'pointer' : 'not-allowed' }};"
-                                             onclick="{{ product.stockQuantity > 0 ? 'addToCart(' ~ product.id ~ ', \'' ~ product.name|e('js') ~ '\', ' ~ product.unitPrice ~ ')' : '' }}">
-                                            <div class="bg-primary bg-opacity-10 rounded mb-2 py-2">
-                                                <i class="bi bi-box text-primary fs-4"></i>
+                                        <div class="card h-100 p-2 text-center border {{ sellable ? '' : 'opacity-50' }}"
+                                             style="cursor: {{ sellable ? 'pointer' : 'not-allowed' }};"
+                                             onclick="{{ sellable ? 'addToCart(' ~ product.id ~ ', \'' ~ product.name|e('js') ~ '\', ' ~ product.unitPrice ~ ')' : '' }}">
+                                            <div class="bg-{{ product.isFuel ? 'success' : 'primary' }} bg-opacity-10 rounded mb-2 py-2">
+                                                <i class="bi bi-{{ product.isFuel ? 'fuel-pump' : 'box' }} text-{{ product.isFuel ? 'success' : 'primary' }} fs-4"></i>
                                             </div>
                                             <div class="small fw-semibold mb-1">{{ product.name }}</div>
                                             <div class="text-primary fw-bold">₦{{ product.unitPrice|number_format(2) }}</div>
-                                            <div class="badge bg-{{ product.stockQuantity <= product.reorderLevel ? 'danger' : 'success' }} mt-1">
-                                                {{ product.stockQuantity }} in stock
-                                            </div>
+                                            {% if product.isFuel %}
+                                                <div class="badge bg-info mt-1">
+                                                    {{ product.fuelType }} · per litre
+                                                </div>
+                                            {% else %}
+                                                <div class="badge bg-{{ product.stockQuantity <= product.reorderLevel ? 'danger' : 'success' }} mt-1">
+                                                    {{ product.stockQuantity }} in stock
+                                                </div>
+                                            {% endif %}
                                         </div>
                                     </div>
                                 {% else %}
@@ -1691,7 +1750,7 @@
                 try {
                     const res = await fetch('{{ path('app_pos_create_transaction') }}', {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
+                        headers: {'Content-Type': 'application/json', 'X-CSRF-Token': POS_TOKEN},
                         body: JSON.stringify({items, discountAmount: discount, paymentMethod})
                     });
                     const data = await res.json();
@@ -1713,6 +1772,128 @@
                 }
                 btn.disabled = false; btn.innerHTML = '<i class="bi bi-check2-circle me-2"></i> Checkout';
             }
+            const POS_TOKEN = '{{ csrf_token('pos') }}';
+            const posShiftMoney = (v) => '₦' + Number(v || 0).toLocaleString('en-NG', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+            async function posShiftRequest(url, body) {
+                const res = await fetch(url, {
+                    method: body === undefined ? 'GET' : 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'X-CSRF-Token': POS_TOKEN },
+                    body: body === undefined ? undefined : JSON.stringify(body)
+                });
+                const data = await res.json().catch(() => ({ error: 'Unexpected server response.' }));
+                if (!res.ok) { throw new Error(data.error || 'Request failed.'); }
+                return data;
+            }
+
+            function renderPosShift(data) {
+                const shift = data.shift;
+                const title = document.getElementById('posShiftTitle');
+                const meta = document.getElementById('posShiftMeta');
+                const stats = document.getElementById('posShiftStats');
+                const openCtl = document.getElementById('posShiftOpenControls');
+                const closeCtl = document.getElementById('posShiftCloseControls');
+                const dipControls = document.getElementById('posShiftTankDips');
+                dipControls.replaceChildren();
+                (data.fuelTanks || []).forEach((tank, index) => {
+                    const field = document.createElement('div');
+                    const label = document.createElement('label');
+                    const input = document.createElement('input');
+                    const id = 'posShiftDip' + index;
+                    field.className = 'small';
+                    label.className = 'small text-muted d-block';
+                    label.htmlFor = id;
+                    label.textContent = tank.fuelType + ' tank dip (ledger ' + tank.litersOnHand + ' L)';
+                    input.type = 'number';
+                    input.step = '0.0001';
+                    input.min = '0';
+                    input.required = true;
+                    input.className = 'form-control form-control-sm';
+                    input.id = id;
+                    input.dataset.fuelType = tank.fuelType;
+                    input.placeholder = 'Physical reading';
+                    field.append(label, input);
+                    dipControls.appendChild(field);
+                });
+
+                if (shift) {
+                    title.textContent = 'Session #' + shift.id + ' open';
+                    meta.textContent = 'Opened ' + new Date(shift.openedAt).toLocaleString() + ' by ' + shift.openedBy
+                        + ' · float ' + posShiftMoney(shift.openingFloat);
+                    openCtl.hidden = true;
+                    closeCtl.hidden = false;
+                    stats.hidden = false;
+                    const live = shift.live || {};
+                    stats.innerHTML = [
+                        ['Cash sales', posShiftMoney(live.cashSales)],
+                        ['Card / transfer', posShiftMoney(live.cashlessSales)],
+                        ['Total sales', posShiftMoney(live.totalSales)],
+                        ['Transactions', live.transactionCount || 0]
+                    ].map(([label, value]) =>
+                        '<div class="col-6 col-md-3"><div class="small text-muted">' + label + '</div><div class="fw-semibold">' + value + '</div></div>'
+                    ).join('');
+                    document.getElementById('posShiftCounted').value = (Number(live.cashSales || 0) + Number(shift.openingFloat || 0)).toFixed(2);
+                } else {
+                    title.textContent = 'No open till session';
+                    meta.textContent = 'Open a shift with the cash float to start selling.';
+                    openCtl.hidden = false;
+                    closeCtl.hidden = true;
+                    stats.hidden = true;
+                }
+            }
+
+            async function refreshPosShift() {
+                try {
+                    renderPosShift(await posShiftRequest('{{ path('app_pos_shift_current') }}'));
+                } catch (e) {
+                    document.getElementById('posShiftMeta').textContent = 'Session status unavailable.';
+                }
+            }
+
+            document.getElementById('posShiftOpenBtn').addEventListener('click', async function () {
+                const msg = document.getElementById('posShiftMsg');
+                msg.innerHTML = '';
+                try {
+                    await posShiftRequest('{{ path('app_pos_shift_open') }}', {
+                        openingFloat: document.getElementById('posShiftFloat').value || '0'
+                    });
+                    msg.innerHTML = '<span class="text-success">Shift opened.</span>';
+                    await refreshPosShift();
+                } catch (e) {
+                    msg.innerHTML = '<span class="text-danger">' + String(e.message).replace(/[<>&]/g, '') + '</span>';
+                }
+            });
+
+            document.getElementById('posShiftCloseBtn').addEventListener('click', async function () {
+                const msg = document.getElementById('posShiftMsg');
+                msg.innerHTML = '';
+                if (!confirm('Close this till session and record the cash count?')) { return; }
+                try {
+                    const data = await posShiftRequest('{{ path('app_pos_shift_close') }}', {
+                        countedCash: document.getElementById('posShiftCounted').value || '0',
+                        tankDips: Array.from(document.querySelectorAll('#posShiftTankDips input')).map((input) => ({
+                            fuelType: input.dataset.fuelType,
+                            liters: input.value
+                        }))
+                    });
+                    const variance = Number(data.shift.variance || 0);
+                    const tone = variance === 0 ? 'success' : (variance < 0 ? 'danger' : 'warning');
+                    const dipSummary = (data.tankReadings || []).map((dip) =>
+                        dip.fuelType + ': ' + Number(dip.variance).toFixed(2) + ' L'
+                    ).join('; ');
+                    msg.textContent = 'Session closed. Expected ' + posShiftMoney(data.shift.expectedCash)
+                        + ', counted ' + posShiftMoney(data.shift.countedCash) + ', variance ' + posShiftMoney(variance)
+                        + (dipSummary ? '. Tank variances: ' + dipSummary + '.' : '.');
+                    msg.className = 'small mt-2 text-' + tone;
+                    await refreshPosShift();
+                } catch (e) {
+                    msg.innerHTML = '<span class="text-danger">' + String(e.message).replace(/[<>&]/g, '') + '</span>';
+                }
+            });
+
+            refreshPosShift();
+
             document.getElementById('posSearch').addEventListener('input', function() {
                 const q = this.value.toLowerCase();
                 document.querySelectorAll('.product-tile').forEach(el => {

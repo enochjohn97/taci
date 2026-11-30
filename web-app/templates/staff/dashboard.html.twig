@@ -1,0 +1,86 @@
+{# templates/staff/dashboard.html.twig #}
+{% extends 'base.html.twig' %}
+
+{% block title %}Staff Dashboard - {{ app_name }}{% endblock %}
+
+{% block content %}
+	<div class="container-fluid py-4">
+
+		<div class="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-4">
+			<div>
+				<h3 class="fw-bold mb-1">Welcome, {{ app.user.username }}</h3>
+				<p class="text-muted mb-0">Staff workspace &middot; {{ "now"|date('l, j F Y') }}</p>
+			</div>
+			<span class="badge rounded-pill px-3 py-2" style="background: rgba(107, 46, 74, 0.1); color: #6B2E4A;">
+				<i class="fas fa-id-badge me-1"></i> Staff
+			</span>
+		</div>
+
+		<div class="row g-4">
+
+			<div class="col-lg-5">
+				<div class="card border-0 shadow-sm h-100">
+					<div class="card-body p-4">
+						<h6 class="fw-bold mb-3"><i class="fas fa-user me-2"></i> My Account</h6>
+						<dl class="row small mb-0">
+							<dt class="col-5 text-muted fw-normal">Username</dt>
+							<dd class="col-7">{{ app.user.username }}</dd>
+
+							<dt class="col-5 text-muted fw-normal">Email</dt>
+							<dd class="col-7">{{ app.user.email ?: '—' }}</dd>
+
+							<dt class="col-5 text-muted fw-normal">Role</dt>
+							<dd class="col-7">{{ app.user.role ? app.user.role.value|replace({'ROLE_': ''})|capitalize : 'Staff' }}</dd>
+
+							<dt class="col-5 text-muted fw-normal">Joined</dt>
+							<dd class="col-7">{{ app.user.createdAt ? app.user.createdAt|date('j M Y') : '—' }}</dd>
+
+							<dt class="col-5 text-muted fw-normal">Last login</dt>
+							<dd class="col-7">{{ app.user.lastLogin ? app.user.lastLogin|date('j M Y, H:i') : 'First session' }}</dd>
+						</dl>
+					</div>
+				</div>
+			</div>
+
+			<div class="col-lg-7">
+				<div class="card border-0 shadow-sm h-100">
+					<div class="card-body p-4">
+						<h6 class="fw-bold mb-3"><i class="fas fa-clock me-2"></i> Active Shift Timings</h6>
+
+						{% if shifts is empty %}
+							<p class="text-muted small mb-0">No shift has been published yet. Ask your manager for your shift allocation.</p>
+						{% else %}
+							<div class="table-responsive">
+								<table class="table table-sm align-middle mb-0">
+									<thead>
+										<tr class="text-muted small">
+											<th class="fw-normal">Shift</th>
+											<th class="fw-normal">Starts</th>
+											<th class="fw-normal">Ends</th>
+										</tr>
+									</thead>
+									<tbody>
+										{% for shift in shifts %}
+											<tr>
+												<td class="fw-semibold">{{ shift.name ?: 'Shift ' ~ shift.id }}</td>
+												<td>{{ shift.startTime ? shift.startTime|date('H:i') : '—' }}</td>
+												<td>{{ shift.endTime ? shift.endTime|date('H:i') : '—' }}</td>
+											</tr>
+										{% endfor %}
+									</tbody>
+								</table>
+							</div>
+						{% endif %}
+					</div>
+				</div>
+			</div>
+
+		</div>
+
+		<div class="alert alert-light border mt-4 small text-muted mb-0">
+			<i class="fas fa-circle-info me-1"></i>
+			Fuel, reports and station settings are managed by your manager. Contact them if you need access.
+		</div>
+
+	</div>
+{% endblock %}

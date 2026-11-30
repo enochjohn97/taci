@@ -5,6 +5,9 @@ namespace App\Service;
 
 use App\Entity\User;
 use App\Entity\LoyaltyPoints;
+use App\Entity\Sale;
+use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\EntityManagerInterface;
 
 class LoyaltyService
@@ -21,13 +24,28 @@ class LoyaltyService
 
     public function getOrCreateLoyaltyAccount(User $customer): LoyaltyPoints
     {
-        $loyalty = $this->em->getRepository(LoyaltyPoints::class)->findOneBy(['customer' => $customer]);
-        
-        if (!$loyalty) {
-            $loyalty = new LoyaltyPoints();
-            $loyalty->setCustomer($customer);
-            $this->em->persist($loyalty);
-            $this->em->flush();
+        $repository = $this->em->getRepository(LoyaltyPoints::class);
+
+        $loyalty = $repository->findOneBy(['customer' => $customer]);
+        if ($loyalty !== null) {
+            return $loyalty;
+        }
+
+        // Two concurrent first loads must not create two accounts: the insert is
+        // keyed on the unique customer_id, so the loser of the race simply does
+        // nothing instead of raising a constraint violation (which would close
+        // the entity manager and poison the caller's transaction).
+        $now = new \DateTime();
+        $this->em->getConnection()->executeStatement(
+            'INSERT INTO loyalty_points (customer_id, points_balance, total_points_earned, total_points_redeemed, tier, total_spend, created_at, updated_at)
+             VALUES (?, 0, 0, 0, ?, 0, ?, ?) ON CONFLICT (customer_id) DO NOTHING',
+            [$customer->getId(), 'bronze', $now, $now],
+            [ParameterType::INTEGER, ParameterType::STRING, Types::DATETIME_MUTABLE, Types::DATETIME_MUTABLE],
+        );
+
+        $loyalty = $repository->findOneBy(['customer' => $customer]);
+        if ($loyalty === null) {
+            throw new \RuntimeException(sprintf('Loyalty account for customer %d could not be created.', $customer->getId()));
         }
 
         return $loyalty;
@@ -46,6 +64,23 @@ class LoyaltyService
         $this->em->flush();
 
         return $loyalty;
+    }
+
+    public function reverseSalePoints(Sale $sale): void
+    {
+        $customer = $sale->getCustomer();
+        if ($customer === null) {
+            return;
+        }
+
+        $loyalty = $this->getOrCreateLoyaltyAccount($customer);
+        $points = Money::toFloat($sale->getTotalAmount()) * $this->pointsPerNaira;
+        $loyalty->setPointsBalance($loyalty->getPointsBalance() - $points);
+        $loyalty->setTotalPointsEarned(max(0, $loyalty->getTotalPointsEarned() - $points));
+        $loyalty->setTotalSpend(max(0, $loyalty->getTotalSpend() - Money::toFloat($sale->getTotalAmount())));
+        $loyalty->updateTier();
+        $loyalty->setUpdatedAt(new \DateTime());
+        $this->em->persist($loyalty);
     }
 
     public function redeemPoints(User $customer, float $points): bool

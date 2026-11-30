@@ -29,6 +29,16 @@ class OfflineConflictController extends AbstractController
 
         $conflicts = $qb->getQuery()->getResult();
 
+        $conflicts = array_map(static function (AuditLog $conflict): array {
+            $description = $conflict->getDescription();
+            $details = is_string($description) ? json_decode($description, true) : null;
+
+            return [
+                'audit' => $conflict,
+                'details' => is_array($details) ? $details : ['raw' => $description],
+            ];
+        }, $conflicts);
+
         return $this->render('admin/offline-conflicts.html.twig', ['conflicts' => $conflicts]);
     }
 

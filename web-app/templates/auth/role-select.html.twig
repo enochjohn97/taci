@@ -57,6 +57,18 @@
 					<p class="text-muted small mb-0">Manage teams, daily operations, and station targets.</p>
 				</a>
 
+				<!-- Staff -->
+				<a href="{{ path('app_login', {'role': 'staff'}) }}" class="role-card role-staff">
+					<div class="card-radio">
+						<i class="bi bi-circle"></i>
+					</div>
+					<div class="role-icon-box">
+						<i class="fas fa-id-badge"></i>
+					</div>
+					<h5 class="fw-bold text-dark mt-3 mb-1">Staff</h5>
+					<p class="text-muted small mb-0">Your workspace, shift timings, and day-to-day station duties.</p>
+				</a>
+
 			</div>
 		</div>
 	</div>
@@ -178,6 +190,23 @@
 			color: #0F4C3A;
 		}
 		.role-card.role-manager:hover .card-radio i::before {
+			content: "\F26A";
+		}
+
+		/* Staff: Burgundy #6B2E4A */
+		.role-card.role-staff:hover {
+			border-color: #6B2E4A;
+			box-shadow: 0 12px 24px rgba(107, 46, 74, 0.08);
+			transform: translateY(-4px);
+		}
+		.role-card.role-staff:hover .role-icon-box {
+			background: linear-gradient(135deg, rgba(107, 46, 74, 0.05), rgba(107, 46, 74, 0.15));
+			color: #6B2E4A;
+		}
+		.role-card.role-staff:hover .card-radio {
+			color: #6B2E4A;
+		}
+		.role-card.role-staff:hover .card-radio i::before {
 			content: "\F26A";
 		}
 	</style>

@@ -22,7 +22,15 @@ class TrackingController extends AbstractController
     {
         // Fetch recent deliveries from DB and present them to the tracking template.
         // If richer Truck entities are added later, replace mapping with a join.
-        $deliveries = $this->em->getRepository(\App\Entity\Delivery::class)->findBy([], ['scheduledAt' => 'DESC'], 20);
+        // Join-fetch the supplier to avoid one query per delivery (N+1).
+        $deliveries = $this->em->createQueryBuilder()
+            ->select('d', 's')
+            ->from(\App\Entity\Delivery::class, 'd')
+            ->innerJoin('d.supplier', 's')
+            ->orderBy('d.scheduledAt', 'DESC')
+            ->setMaxResults(20)
+            ->getQuery()
+            ->getResult();
 
         $fuelTrucks = array_map(function($d) {
             /* @var \App\Entity\Delivery $d */
@@ -67,7 +75,7 @@ class TrackingController extends AbstractController
         return $this->render('tracking/index.html.twig', [
             'fuel_trucks' => $fuelTrucks,
             'stock_shipments' => $stockShipments,
-            'google_maps_api_key' => $_ENV['GOOGLE_MAPS_API_KEY'] ?? null,
+            'google_maps_api_key' => $_ENV['GOOGLE_MAPS_API_KEY'] ?? $_SERVER['GOOGLE_MAPS_API_KEY'] ?? getenv('GOOGLE_MAPS_API_KEY') ?: null,
         ]);
     }
 }

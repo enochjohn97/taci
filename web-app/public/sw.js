@@ -1,18 +1,28 @@
 // public/sw.js - Service Worker for PWA
 
-const CACHE_VERSION = "app-v2";
+const CACHE_VERSION = "app-v3";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const DYNAMIC_CACHE = `${CACHE_VERSION}-dynamic`;
 
-// Files to cache on install
+// Only public, non-authenticated assets are precached.
+// HTML pages are never precached: they are per-session and must not be
+// replayed from cache to a different user or after a logout.
 const STATIC_ASSETS = [
-  "/",
-  "/dashboard",
   "/offline.html",
-  "/css/bootstrap.min.css",
-  "/css/styles.css",
-  "/js/bootstrap.bundle.min.js",
-  "/images/icon-192x192.png",
+  "/images/tacilogo.png",
+  "/js/pwa-init.js",
+  "/js/table-export.js",
+];
+
+// Requests that must always go to the network, never the cache.
+const NETWORK_ONLY = [
+  "/api/",
+  "/webhook",
+  "/login",
+  "/logout",
+  "/fuel/pnl",
+  "/reports/",
+  "/sync",
 ];
 
 // Install event - cache static assets
@@ -53,78 +63,68 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-// Fetch event - Network first, fallback to cache strategy
+// Fetch event.
+// - Non-GET requests are never intercepted (POS sales, PDF saves, voids).
+// - Authenticated HTML, API and PDF traffic is network-only so a stale or
+//   foreign-user page can never be served while online.
+// - Navigations fall back to /offline.html only when the network fails.
+// - Same-origin static assets use stale-while-revalidate.
 self.addEventListener("fetch", (event) => {
   const { request } = event;
   const url = new URL(request.url);
 
-  // Skip cross-origin requests
   if (url.origin !== location.origin) {
     return;
   }
 
-  // Skip API calls to external services and certain paths
-  if (
-    url.pathname.includes("/api/external") ||
-    url.pathname.includes("/webhook")
-  ) {
+  if (request.method !== "GET") {
     return;
   }
 
-  // Network-first strategy for navigations and API calls
-  if (request.mode === "navigate" || url.pathname.includes("/api/")) {
+  const networkOnly = NETWORK_ONLY.some((prefix) => url.pathname.startsWith(prefix));
+
+  if (request.mode === "navigate") {
     event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const clonedResponse = response.clone();
-          if (response.ok) {
-            caches.open(DYNAMIC_CACHE).then((cache) => cache.put(request, clonedResponse));
-          }
-          return response;
-        })
-        .catch(() => {
-          return caches.match(request).then((cachedResponse) => {
-            if (cachedResponse) {
-              return cachedResponse;
-            }
-            if (request.mode === "navigate") {
-              return caches.match("/offline.html");
-            }
-            return new Response("Offline - Resource not available", {
+      fetch(request).catch(() =>
+        caches.match("/offline.html").then(
+          (cached) =>
+            cached ||
+            new Response("You are offline.", {
               status: 503,
-              statusText: "Service Unavailable",
-            });
-          });
-        })
+              headers: { "Content-Type": "text/plain; charset=utf-8" },
+            }),
+        ),
+      ),
     );
     return;
   }
 
-  // Cache-first strategy for static assets
+  if (networkOnly) {
+    return;
+  }
+
+  // Static assets: stale-while-revalidate.
   event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      if (cachedResponse) {
-        return cachedResponse;
-      }
-      return fetch(request)
+    caches.match(request).then((cached) => {
+      const network = fetch(request)
         .then((response) => {
-          // Don't cache non-successful responses
-          if (!response || response.status !== 200 || response.type !== "basic") {
-            return response;
+          if (response && response.ok && response.type === "basic") {
+            const clone = response.clone();
+            caches.open(STATIC_CACHE).then((cache) => cache.put(request, clone));
           }
-          const clonedResponse = response.clone();
-          caches
-            .open(DYNAMIC_CACHE)
-            .then((cache) => cache.put(request, clonedResponse));
           return response;
         })
-        .catch(() => {
-          return new Response("Offline - Resource not available", {
-            status: 503,
-            statusText: "Service Unavailable",
-          });
-        });
-    })
+        .catch(
+          () =>
+            cached ||
+            new Response("Offline - Resource not available", {
+              status: 503,
+              statusText: "Service Unavailable",
+            }),
+        );
+
+      return cached || network;
+    }),
   );
 });
 
