@@ -29,12 +29,16 @@ class TruckController extends AbstractController
     {
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
+            // Arrays can arrive in place of form strings; treat them as missing.
+            $text = static fn (string $key): string => is_scalar($data[$key] ?? null) ? (string) $data[$key] : '';
+            $int = static fn (string $key): int => is_numeric($data[$key] ?? null) ? (int) $data[$key] : 0;
+
             $truck = new Truck();
-            $truck->setRegistrationNumber($data['registration'] ?? 'UNKNOWN');
-            $truck->setCapacity((int)($data['capacity'] ?? 0));
-            $truck->setCurrentFuel((int)($data['currentFuel'] ?? 0));
-            $truck->setDriverName($data['driverName'] ?? null);
-            $truck->setStatus($data['status'] ?? 'idle');
+            $truck->setRegistrationNumber($text('registration') ?: 'UNKNOWN');
+            $truck->setCapacity($int('capacity'));
+            $truck->setCurrentFuel($int('currentFuel'));
+            $truck->setDriverName($text('driverName') ?: null);
+            $truck->setStatus($text('status') ?: 'idle');
             $this->em->persist($truck);
             $this->em->flush();
             $this->addFlash('success','Truck added');
@@ -55,10 +59,10 @@ class TruckController extends AbstractController
     {
         if ($request->isMethod('POST')) {
             $data = json_decode($request->getContent(), true);
-            if (!$data) return new Response('Invalid', 400);
-            $truck->setLastLat((float)($data['lat'] ?? $truck->getLastLat()));
-            $truck->setLastLng((float)($data['lng'] ?? $truck->getLastLng()));
-            $truck->setStatus($data['status'] ?? $truck->getStatus());
+            if (!is_array($data) || !$data) return new Response('Invalid', 400);
+            $truck->setLastLat(is_numeric($data['lat'] ?? null) ? (float) $data['lat'] : $truck->getLastLat());
+            $truck->setLastLng(is_numeric($data['lng'] ?? null) ? (float) $data['lng'] : $truck->getLastLng());
+            $truck->setStatus(is_scalar($data['status'] ?? null) ? (string) $data['status'] : $truck->getStatus());
             $this->em->flush();
             return $this->json(['success'=>true]);
         }

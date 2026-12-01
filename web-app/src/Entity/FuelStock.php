@@ -29,6 +29,17 @@ class FuelStock
     #[ORM\Column(name: 'liters_on_hand', type: 'decimal', precision: 19, scale: 4)]
     private string $litersOnHand = '0.0000';
 
+    /**
+     * Dip variance accepted without confirmation: the larger of this many litres
+     * and this percentage of the ledger balance. Both zero demands confirmation
+     * for any variance at all.
+     */
+    #[ORM\Column(name: 'dip_tolerance_liters', type: 'decimal', precision: 19, scale: 4, options: ['default' => '0.0000'])]
+    private string $dipToleranceLiters = '0.0000';
+
+    #[ORM\Column(name: 'dip_tolerance_percent', type: 'decimal', precision: 5, scale: 2, options: ['default' => '0.00'])]
+    private string $dipTolerancePercent = '0.00';
+
     #[ORM\Column(name: 'updated_at', type: 'datetime')]
     private \DateTime $updatedAt;
 
@@ -102,6 +113,40 @@ class FuelStock
 
         $this->litersOnHand = Money::add($this->litersOnHand, $amount);
         $this->updatedAt = new \DateTime();
+
+        return $this;
+    }
+
+    public function getDipToleranceLiters(): string
+    {
+        return $this->dipToleranceLiters;
+    }
+
+    public function setDipToleranceLiters(mixed $liters): self
+    {
+        $value = Money::normalise($liters, Money::VOLUME_SCALE);
+        if (Money::isNegative($value)) {
+            throw new \InvalidArgumentException('Dip tolerance cannot be negative.');
+        }
+
+        $this->dipToleranceLiters = $value;
+
+        return $this;
+    }
+
+    public function getDipTolerancePercent(): string
+    {
+        return $this->dipTolerancePercent;
+    }
+
+    public function setDipTolerancePercent(mixed $percent): self
+    {
+        $value = Money::normalise($percent, 2);
+        if (Money::isNegative($value) || Money::compare($value, 100) > 0) {
+            throw new \InvalidArgumentException('Dip tolerance percent must be between 0 and 100.');
+        }
+
+        $this->dipTolerancePercent = $value;
 
         return $this;
     }

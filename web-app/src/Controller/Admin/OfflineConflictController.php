@@ -29,17 +29,47 @@ class OfflineConflictController extends AbstractController
 
         $conflicts = $qb->getQuery()->getResult();
 
+        // Decode and shape the details here so the template only prints values:
+        // Twig has no JSON filter beyond json_encode, and a raw description that
+        // is not JSON must still render instead of throwing.
         $conflicts = array_map(static function (AuditLog $conflict): array {
-            $description = $conflict->getDescription();
-            $details = is_string($description) ? json_decode($description, true) : null;
+            $description = $conflict->getDescription() ?? '';
+            $decoded = json_decode($description, true);
+
+            if (!is_array($decoded)) {
+                return [
+                    'audit' => $conflict,
+                    'offlineId' => '',
+                    'reason' => '',
+                    'payloadJson' => $description,
+                    'parsed' => false,
+                ];
+            }
 
             return [
                 'audit' => $conflict,
-                'details' => is_array($details) ? $details : ['raw' => $description],
+                'offlineId' => (string) ($decoded['offlineId'] ?? $decoded['offline_id'] ?? ''),
+                'reason' => (string) ($decoded['reason'] ?? $decoded['error'] ?? ''),
+                'payloadJson' => self::prettyPrint($decoded['payload'] ?? $decoded),
+                'parsed' => true,
             ];
         }, $conflicts);
 
         return $this->render('admin/offline-conflicts.html.twig', ['conflicts' => $conflicts]);
+    }
+
+    /**
+     * Pretty JSON for display. JSON_PARTIAL_OUTPUT_ON_ERROR keeps malformed bytes
+     * readable instead of returning false and blanking the cell.
+     */
+    private static function prettyPrint(mixed $value): string
+    {
+        $json = json_encode(
+            $value,
+            JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_PARTIAL_OUTPUT_ON_ERROR,
+        );
+
+        return is_string($json) ? $json : '';
     }
 
     #[Route('/{id}/resolve', name: 'admin_offline_conflict_resolve', methods: ['POST'])]

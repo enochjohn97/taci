@@ -68,14 +68,19 @@ class MemoController extends AbstractController
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
             
-            if (empty($data['subject']) || empty($data['body'])) {
+            // Arrays can arrive in place of form strings; treat them as missing
+            // so the validation flashes instead of a TypeError.
+            $subject = is_string($data['subject'] ?? null) ? trim($data['subject']) : '';
+            $body = is_string($data['body'] ?? null) ? $data['body'] : '';
+
+            if ($subject === '' || $body === '') {
                 $this->addFlash('error', 'Subject and body are required');
                 return $this->redirectToRoute('app_memo_new');
             }
             
-            $status = $data['status'] ?? 'draft';
-            $recipientIds = $data['recipientIds'] ?? [];
-            $recipientRoles = $data['recipientRoles'] ?? [];
+            $status = is_string($data['status'] ?? null) ? $data['status'] : 'draft';
+            $recipientIds = is_array($data['recipientIds'] ?? null) ? $data['recipientIds'] : [];
+            $recipientRoles = is_array($data['recipientRoles'] ?? null) ? $data['recipientRoles'] : [];
             
             if ($status === 'sent' && empty($recipientIds) && empty($recipientRoles)) {
                 $this->addFlash('error', 'Please select at least one recipient before sending.');
@@ -84,9 +89,9 @@ class MemoController extends AbstractController
             
             $memo = new Memo();
             $memo->setSender($this->getUser());
-            $memo->setSubject($data['subject']);
-            $memo->setBody($data['body']);
-            $memo->setStatus($data['status'] ?? 'draft');
+            $memo->setSubject($subject);
+            $memo->setBody($body);
+            $memo->setStatus($status);
 
             $this->em->persist($memo);
 
@@ -204,7 +209,7 @@ class MemoController extends AbstractController
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
 
-            if (empty($data['body'])) {
+            if (!is_string($data['body'] ?? null) || trim($data['body']) === '') {
                 $this->addFlash('error', 'Forward message is required');
                 return $this->redirectToRoute('app_memo_forward', ['id' => $memo->getId()]);
             }
@@ -220,8 +225,8 @@ class MemoController extends AbstractController
 
             $sender = $this->getUser();
             $allowedRecipientRoles = $this->getAllowedRecipientRoles($sender->getRole()->value);
-            $recipientIds = $data['recipientIds'] ?? [];
-            $recipientRoles = array_values(array_filter($data['recipientRoles'] ?? [], fn($r) => in_array($r, $allowedRecipientRoles, true)));
+            $recipientIds = is_array($data['recipientIds'] ?? null) ? $data['recipientIds'] : [];
+            $recipientRoles = array_values(array_filter(is_array($data['recipientRoles'] ?? null) ? $data['recipientRoles'] : [], fn($r) => in_array($r, $allowedRecipientRoles, true)));
 
             foreach ($recipientIds as $recipientId) {
                 $recipient = $this->em->getRepository(User::class)->find($recipientId);
@@ -270,11 +275,17 @@ class MemoController extends AbstractController
     public function reply(Memo $memo, Request $request): Response
     {
         $data = $request->request->all();
+        $body = is_string($data['body'] ?? null) ? $data['body'] : '';
+
+        if (trim($body) === '') {
+            $this->addFlash('error', 'Reply message is required');
+            return $this->redirectToRoute('app_memo_view', ['id' => $memo->getId()]);
+        }
 
         $reply = new Memo();
         $reply->setSender($this->getUser());
         $reply->setSubject('RE: ' . $memo->getSubject());
-        $reply->setBody($data['body']);
+        $reply->setBody($body);
         $reply->setStatus('sent');
         $reply->setParentMemo($memo);
 

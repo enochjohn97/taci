@@ -45,6 +45,9 @@ class PosTransactionsController extends AbstractController
         // Combine and sort them by date descending
         $allTx = [];
         foreach ($payments as $p) {
+            $sale = $p->getSale();
+            $shift = $sale?->getShift();
+
             $allTx[] = [
                 'source' => 'Fuel/Store',
                 'reference' => $p->getReference() ?? 'Pending Ref',
@@ -52,6 +55,15 @@ class PosTransactionsController extends AbstractController
                 'method' => $p->getMethod(),
                 'status' => $p->getStatus(),
                 'date' => $p->getCreatedAt(),
+                'saleId' => $sale?->getId(),
+                'saleStatus' => $sale?->getStatus(),
+                // Only a completed sale on a closed till session can be refunded;
+                // an open session is corrected with a void instead.
+                'refundable' => $sale !== null
+                    && $sale->getStatus() === 'completed'
+                    && $p->getStatus() === 'completed'
+                    && $shift !== null
+                    && !$shift->isOpen(),
             ];
         }
         foreach ($transactions as $t) {

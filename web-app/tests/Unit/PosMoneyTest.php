@@ -10,6 +10,7 @@ use App\Entity\Product;
 use App\Entity\PosShift;
 use App\Entity\Sale;
 use App\Entity\SaleItem;
+use App\Service\FuelStockService;
 use App\Service\Money;
 use App\Service\PosShiftService;
 use PHPUnit\Framework\TestCase;
@@ -170,5 +171,73 @@ final class PosMoneyTest extends TestCase
         $dip->setBalanceAfter('1000');
 
         self::assertSame('-14.7500', $dip->getReconciliationVariance());
+    }
+
+    public function testDipReconciliationMeasuresBothDirections(): void
+    {
+        $short = FuelStockService::reconcileDip('1000', '985.25');
+        self::assertSame('1000.0000', $short['expected']);
+        self::assertSame('985.2500', $short['physical']);
+        self::assertSame('-14.7500', $short['variance']);
+
+        $gain = FuelStockService::reconcileDip('1000.0000', '1000.25');
+        self::assertSame('0.2500', $gain['variance']);
+
+        $exact = FuelStockService::reconcileDip('19480', '19480');
+        self::assertSame('0.0000', $exact['variance']);
+    }
+
+    public function testDipReconciliationRejectsNegativeReadings(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        FuelStockService::reconcileDip('1000', '-1');
+    }
+
+    public function testDipToleranceUsesTheWiderOfLitresAndPercent(): void
+    {
+        // 0.5 % of 19,500 L is wider than 20 L, so the percentage governs.
+        self::assertSame('97.5000', FuelStockService::toleranceBand('19500', '20', '0.50'));
+
+        // A small tank is governed by its litres figure instead.
+        self::assertSame('20.0000', FuelStockService::toleranceBand('800', '20', '0.50'));
+
+        // Without any tolerance every variance needs confirming.
+        self::assertSame('0.0000', FuelStockService::toleranceBand('19500', 0, 0));
+    }
+
+    public function testDipReviewFlagsAVarianceBeyondTolerance(): void
+    {
+        // A dropped digit: 19,500 read as 1,950 must never reach the ledger silently.
+        $typo = FuelStockService::reviewDip('19500', '1950', '20', '0.50');
+        self::assertSame('-17550.0000', $typo['variance']);
+        self::assertSame('97.5000', $typo['allowedLiters']);
+        self::assertFalse($typo['withinTolerance']);
+
+        // Ordinary gauge drift stays inside the band.
+        self::assertTrue(FuelStockService::reviewDip('19500', '19450', '20', '0.50')['withinTolerance']);
+
+        // Gains are judged on magnitude, not sign.
+        self::assertFalse(FuelStockService::reviewDip('1000', '1100', '20', '0.50')['withinTolerance']);
+
+        self::assertTrue(FuelStockService::reviewDip('19480', '19480', 0, 0)['withinTolerance']);
+    }
+
+    public function testStoredDipVarianceWinsOverTheDerivedOne(): void
+    {
+        // A dip reconciled against a ledger that was already corrected would
+        // derive a meaningless variance from the two readings alone.
+        $dip = new FuelStockMovement();
+        $dip->setType(FuelStockMovement::TYPE_DIP);
+        $dip->setLiters('990');
+        $dip->setBalanceAfter('990');
+        $dip->setVariance('-10');
+
+        self::assertSame('-10.0000', $dip->getVariance());
+        self::assertSame('-10.0000', $dip->getReconciliationVariance());
+
+        $other = new FuelStockMovement();
+        $other->setType(FuelStockMovement::TYPE_SALE);
+        $other->setVariance('-10');
+        self::assertNull($other->getReconciliationVariance());
     }
 }

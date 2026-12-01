@@ -33,6 +33,9 @@
                             <th>Method</th>
                             <th>Amount</th>
                             <th>Status</th>
+                            {% if is_granted('ROLE_SUPER_ADMIN') %}
+                                <th>Action</th>
+                            {% endif %}
                         </tr>
                     </thead>
                     <tbody>
@@ -55,7 +58,7 @@
                                     {% endif %}
                                 </td>
                                 <td class="fw-bold text-dark">₦{{ tx.amount|number_format(2) }}</td>
-                                <td>
+                                <td class="tx-status">
                                     {% if tx.status == 'completed' or tx.status == 'success' %}
                                         <span class="badge bg-success-lt text-success"><i class="fa-solid fa-check me-1"></i> Success</span>
                                     {% elseif tx.status == 'pending' %}
@@ -66,10 +69,23 @@
                                         <span class="badge bg-secondary-lt text-secondary">{{ tx.status|capitalize }}</span>
                                     {% endif %}
                                 </td>
+                                {% if is_granted('ROLE_SUPER_ADMIN') %}
+                                    <td class="tx-action">
+                                        {% if tx.refundable %}
+                                            <button type="button" class="btn btn-sm btn-outline-danger refund-sale"
+                                                    data-url="{{ path('app_pos_refund', {'id': tx.saleId}) }}"
+                                                    data-token="{{ csrf_token('pos') }}">Refund</button>
+                                        {% elseif tx.saleStatus == 'refunded' %}
+                                            <span class="badge bg-danger-lt text-danger"><i class="fa-solid fa-rotate-left me-1"></i> Refunded</span>
+                                        {% else %}
+                                            <span class="text-muted">—</span>
+                                        {% endif %}
+                                    </td>
+                                {% endif %}
                             </tr>
                         {% else %}
                             <tr>
-                                <td colspan="6" class="text-center text-muted py-5">
+                                <td colspan="7" class="text-center text-muted py-5">
                                     <i class="fa-solid fa-inbox fa-3x mb-3 text-light"></i><br>
                                     No digital transactions found.
                                 </td>
@@ -84,6 +100,40 @@
         </div>
     </div>
 </div>
+
+<script>
+document.querySelectorAll('.refund-sale').forEach(function (button) {
+    button.addEventListener('click', async function () {
+        if (!confirm('Refund this transaction? Fuel litres and dry stock go back on hand, the payment is marked refunded and the loyalty points it earned are reversed.')) {
+            return;
+        }
+        button.disabled = true;
+        try {
+            const response = await fetch(button.dataset.url, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: {
+                    'Accept': 'application/json',
+                    'X-CSRF-Token': button.dataset.token
+                }
+            });
+            const result = await response.json().catch(() => ({ error: 'Unexpected server response.' }));
+            if (!response.ok) {
+                throw new Error(result.error || 'Refund failed.');
+            }
+            const row = button.closest('tr');
+            const status = row.querySelector('.tx-status');
+            if (status) {
+                status.innerHTML = '<span class="badge bg-danger-lt text-danger"><i class="fa-solid fa-rotate-left me-1"></i> Refunded</span>';
+            }
+            button.closest('td').innerHTML = '<span class="badge bg-danger-lt text-danger"><i class="fa-solid fa-rotate-left me-1"></i> Refunded</span>';
+        } catch (error) {
+            button.disabled = false;
+            alert(error.message || 'Refund failed.');
+        }
+    });
+});
+</script>
 
 <style>
 /* POS Transactions Custom Styles */

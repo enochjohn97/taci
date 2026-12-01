@@ -16,7 +16,9 @@ use App\Service\FuelStockService;
 use App\Service\LoyaltyService;
 use App\Service\Money;
 use App\Service\PosShiftService;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\Persistence\ManagerRegistry;
 use Psr\Log\LoggerInterface;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -34,11 +36,15 @@ class PosController extends AbstractController
 
     private const CSRF_ID = 'pos';
 
+    /** Longest idempotency key accepted from the register (sales.idempotency_key). */
+    private const IDEMPOTENCY_KEY_MAX = 80;
+
     public function __construct(
         private EntityManagerInterface $em,
         private LoyaltyService $loyaltyService,
         private PosShiftService $posShiftService,
         private FuelStockService $fuelStockService,
+        private ManagerRegistry $doctrine,
         private LoggerInterface $logger,
     ) {
     }
@@ -90,14 +96,24 @@ class PosController extends AbstractController
         $shift = $this->posShiftService->activeFor($cashier);
         $fuelTanks = $this->em->getRepository(\App\Entity\FuelStock::class)->findBy([], ['fuelType' => 'ASC']);
 
-        return $this->json([
+        $response = $this->json([
             'shift' => $shift !== null ? $this->posShiftService->toArray($shift) : null,
-            'lastClosedShift' => $this->lastClosedShiftSummary($cashier),
+            'recentClosedShifts' => $this->recentClosedShifts($cashier),
             'fuelTanks' => array_map(static fn (\App\Entity\FuelStock $stock): array => [
                 'fuelType' => $stock->getFuelType(),
                 'litersOnHand' => $stock->getLitersOnHand(),
             ], $fuelTanks),
         ]);
+
+        // The panel re-reads this after every shift action, so a cached copy
+        // would keep showing the session list from before the last one.
+        $response->setCache([
+            'private' => true,
+            'no_store' => true,
+            'max_age' => 0,
+        ]);
+
+        return $response;
     }
 
     #[Route('/api/shift/open', name: 'app_pos_shift_open', methods: ['POST'])]
@@ -189,23 +205,82 @@ class PosController extends AbstractController
             }
         }
 
-        $tankReadings = [];
+        $confirmVariance = filter_var($data['confirmVariance'] ?? false, FILTER_VALIDATE_BOOL);
+
+        // Measure every dip before touching anything: a reading far outside the
+        // tank's tolerance is usually a mistyped digit, and rewriting the ledger
+        // with it would wipe real fuel off the books.
+        $outOfTolerance = [];
+        foreach ($stocks as $stock) {
+            $review = FuelStockService::reviewDip(
+                $stock->getLitersOnHand(),
+                $dipsByType[$stock->getFuelType()],
+                $stock->getDipToleranceLiters(),
+                $stock->getDipTolerancePercent(),
+            );
+
+            if (!$review['withinTolerance']) {
+                $outOfTolerance[] = [
+                    'fuelType' => $stock->getFuelType(),
+                    'expectedLiters' => $review['expected'],
+                    'physicalLiters' => $review['physical'],
+                    'variance' => $review['variance'],
+                    'allowedLiters' => $review['allowedLiters'],
+                ];
+            }
+        }
+
+        if ($outOfTolerance !== [] && !$confirmVariance) {
+            // Keep the measurement so the reading is on record, but leave the
+            // ledger untouched and keep the session open until it is confirmed.
+            try {
+                $conn = $this->em->getConnection();
+                $conn->beginTransaction();
+                $this->fuelStockService->clearPendingDips($shift);
+                foreach ($stocks as $stock) {
+                    $this->fuelStockService->recordDip(
+                        $stock->getFuelType(),
+                        $dipsByType[$stock->getFuelType()],
+                        $shift,
+                        $cashier,
+                    );
+                }
+                // The session is not closed here, so nothing else flushes; the
+                // pending readings must still be written before committing.
+                $this->em->flush();
+                $conn->commit();
+            } catch (\Throwable $e) {
+                if (isset($conn) && $conn->isTransactionActive()) {
+                    $conn->rollBack();
+                }
+                $this->logger->error('POS dip variance review failed: ' . $e->getMessage(), ['exception' => $e]);
+
+                return $this->json(['error' => 'The tank readings could not be recorded.'], Response::HTTP_INTERNAL_SERVER_ERROR);
+            }
+
+            return $this->json([
+                'error' => 'A tank reading is outside its allowed variance. Confirm the readings to record that stock level.',
+                'requiresVarianceConfirmation' => true,
+                'outOfTolerance' => $outOfTolerance,
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
         try {
             $conn = $this->em->getConnection();
             $conn->beginTransaction();
+
+            // Each reading is measured against the fuel ledger and reconciles the
+            // tank to it, so the variance is recorded rather than assumed. These
+            // closing readings supersede anything recorded while unconfirmed.
+            $this->fuelStockService->clearPendingDips($shift);
             foreach ($stocks as $stock) {
-                $movement = $this->fuelStockService->recordDip(
+                $this->fuelStockService->recordDip(
                     $stock->getFuelType(),
                     $dipsByType[$stock->getFuelType()],
                     $shift,
                     $cashier,
+                    $confirmVariance,
                 );
-                $tankReadings[] = [
-                    'fuelType' => $stock->getFuelType(),
-                    'ledgerLiters' => $movement->getBalanceAfter(),
-                    'physicalLiters' => $movement->getLiters(),
-                    'variance' => $movement->getReconciliationVariance(),
-                ];
             }
 
             $this->posShiftService->close(
@@ -234,10 +309,11 @@ class PosController extends AbstractController
             return $this->json(['error' => 'The till session could not be closed.'], Response::HTTP_INTERNAL_SERVER_ERROR);
         }
 
+        // The closed shift payload carries its own tank readings, so the till
+        // panel can show the same numbers again after a reload.
         return $this->json([
             'success' => true,
             'shift' => $this->posShiftService->toArray($shift, false),
-            'tankReadings' => $tankReadings,
         ]);
     }
 
@@ -253,6 +329,27 @@ class PosController extends AbstractController
         }
 
         $data = $this->payload($request);
+
+        [$idempotencyKey, $keyError] = $this->idempotencyKey($request, $data);
+        if ($keyError !== null) {
+            return $this->json(['error' => $keyError], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $cashier = $this->currentUser();
+
+        // A retried submission (dropped response, double click) resolves to the
+        // sale it already created instead of charging the customer again.
+        if ($idempotencyKey !== null) {
+            $existing = $this->em->getRepository(Sale::class)->findOneBy([
+                'cashier' => $cashier,
+                'idempotencyKey' => $idempotencyKey,
+            ]);
+
+            if ($existing !== null) {
+                return $this->json($this->salePayload($existing, true));
+            }
+        }
+
         [$items, $errors] = $this->validateItems($data['items'] ?? null);
 
         if ($errors) {
@@ -263,8 +360,6 @@ class PosController extends AbstractController
         if (!in_array($paymentMethod, self::PAYMENT_METHODS, true)) {
             return $this->json(['error' => 'Unsupported payment method.'], Response::HTTP_UNPROCESSABLE_ENTITY);
         }
-
-        $cashier = $this->currentUser();
 
         try {
             $discount = Money::normalise($data['discountAmount'] ?? 0);
@@ -289,7 +384,6 @@ class PosController extends AbstractController
         $customerId = isset($data['customerId']) && $data['customerId'] !== '' ? (int) $data['customerId'] : null;
 
         $conn = $this->em->getConnection();
-        $itemsCreated = [];
 
         try {
             $conn->beginTransaction();
@@ -298,6 +392,7 @@ class PosController extends AbstractController
             $sale->setCashier($cashier);
             $sale->setShift($shift);
             $sale->setPaymentMethod($paymentMethod);
+            $sale->setIdempotencyKey($idempotencyKey);
             $sale->setDiscountAmount($discount);
             $sale->setLoyaltyPointsUsed($loyaltyPointsUsed);
             if ($customerId !== null) {
@@ -389,31 +484,30 @@ class PosController extends AbstractController
                 $this->loyaltyService->awardPoints($sale->getCustomer(), Money::toFloat($sale->getTotalAmount()));
             }
 
-            foreach ($sale->getItems() as $saleItem) {
-                $itemsCreated[] = [
-                    'productId' => $saleItem->getProduct()->getId(),
-                    'name' => $saleItem->getProduct()->getName(),
-                    'quantity' => $saleItem->getQuantity(),
-                    'unitPrice' => Money::format($saleItem->getUnitPrice()),
-                    'subtotal' => Money::format($saleItem->getSubtotal()),
-                    'fuelType' => $saleItem->getProduct()->getFuelType(),
-                ];
-            }
-
             $this->em->flush();
             $conn->commit();
 
-            return $this->json([
-                'success' => true,
-                'saleId' => $sale->getId(),
-                'totalAmount' => Money::format($sale->getTotalAmount()),
-                'subtotal' => Money::format($subtotal),
-                'discount' => Money::format($discount),
-                'paymentMethod' => $paymentMethod,
-                'shiftId' => $shift->getId(),
-                'items' => $itemsCreated,
-                'timestamp' => $sale->getCreatedAt()->format('Y-m-d H:i:s'),
-            ]);
+            return $this->json($this->salePayload($sale, false));
+        } catch (UniqueConstraintViolationException $e) {
+            // Two identical submissions raced and the unique (cashier, key)
+            // index let exactly one through: answer the retry with that sale.
+            if ($conn->isTransactionActive()) {
+                $conn->rollBack();
+            }
+
+            $winner = $idempotencyKey !== null ? $this->acceptedSale($cashier, $idempotencyKey) : null;
+            if ($winner !== null) {
+                $this->logger->warning('POS sale idempotency collision replayed the stored sale.', [
+                    'cashier' => $cashier->getId(),
+                    'saleId' => $winner->getId(),
+                ]);
+
+                return $this->json($this->salePayload($winner, true));
+            }
+
+            $this->logger->error('POS sale rejected without a stored sale: ' . $e->getMessage(), ['exception' => $e]);
+
+            return $this->json(['error' => 'The sale could not be processed. Please try again or contact an administrator.'], Response::HTTP_INTERNAL_SERVER_ERROR);
         } catch (\DomainException $e) {
             if ($conn->isTransactionActive()) {
                 $conn->rollBack();
@@ -571,7 +665,7 @@ class PosController extends AbstractController
         $shift = $sale->getShift();
         if ($shift !== null && !$shift->isOpen()) {
             return $this->json([
-                'error' => 'This sale belongs to a closed till session and can no longer be voided. Use a refund instead.',
+                'error' => 'This sale belongs to a closed till session and can no longer be voided. Refund it instead from POS > Transactions or Admin > Transactions.',
             ], Response::HTTP_CONFLICT);
         }
 
@@ -601,6 +695,15 @@ class PosController extends AbstractController
         return $this->json(['success' => true, 'message' => 'Transaction voided']);
     }
 
+    /**
+     * Reverses a completed sale whose till session is already closed: dry stock
+     * and fuel litres go back on hand, the payment is marked refunded and the
+     * loyalty points the sale earned are taken off the customer's account.
+     *
+     * A closed session cannot be re-opened for a void, so this is the only
+     * correction path for it — and it is idempotent: refunding twice returns
+     * success without restoring anything a second time.
+     */
     #[Route('/api/transaction/{id}/refund', name: 'app_pos_refund', methods: ['POST'])]
     #[IsGranted('ROLE_SUPER_ADMIN')]
     public function refundTransaction(Sale $sale, Request $request): JsonResponse
@@ -732,6 +835,88 @@ class PosController extends AbstractController
         }
     }
 
+    /**
+     * The sale as the register expects it back, whether this request created it
+     * or is a replay of an earlier submission.
+     *
+     * @return array<string, mixed>
+     */
+    private function salePayload(Sale $sale, bool $replayed): array
+    {
+        $items = [];
+        foreach ($sale->getItems() as $saleItem) {
+            $items[] = [
+                'productId' => $saleItem->getProduct()->getId(),
+                'name' => $saleItem->getProduct()->getName(),
+                'quantity' => $saleItem->getQuantity(),
+                'unitPrice' => Money::format($saleItem->getUnitPrice()),
+                'subtotal' => Money::format($saleItem->getSubtotal()),
+                'fuelType' => $saleItem->getProduct()->getFuelType(),
+            ];
+        }
+
+        return [
+            'success' => true,
+            'saleId' => $sale->getId(),
+            'totalAmount' => Money::format($sale->getTotalAmount()),
+            'subtotal' => Money::format(Money::add($sale->getTotalAmount(), $sale->getDiscountAmount())),
+            'discount' => Money::format($sale->getDiscountAmount()),
+            'paymentMethod' => $sale->getPaymentMethod(),
+            'shiftId' => $sale->getShift()?->getId(),
+            'items' => $items,
+            'timestamp' => $sale->getCreatedAt()->format('Y-m-d H:i:s'),
+            'idempotentReplay' => $replayed,
+        ];
+    }
+
+    /**
+     * Re-reads the sale that won a uniqueness race. Doctrine closes the entity
+     * manager when a flush fails, so this asks the registry for a fresh one.
+     */
+    private function acceptedSale(User $cashier, string $key): ?Sale
+    {
+        $this->doctrine->resetManager();
+
+        return $this->doctrine->getManager()
+            ->getRepository(Sale::class)
+            ->findOneBy(['cashier' => $cashier, 'idempotencyKey' => $key]);
+    }
+
+    /**
+     * Reads the key from the Idempotency-Key header (or the JSON body).
+     *
+     * @param array<string, mixed> $data
+     * @return array{0: string|null, 1: string|null} The key and a validation error, if any.
+     */
+    private function idempotencyKey(Request $request, array $data): array
+    {
+        $raw = $request->headers->get('Idempotency-Key');
+
+        if ($raw === null && array_key_exists('idempotencyKey', $data)) {
+            $raw = $data['idempotencyKey'];
+        }
+
+        if ($raw === null) {
+            return [null, null];
+        }
+
+        if (!is_string($raw)) {
+            return [null, 'The idempotency key must be a string.'];
+        }
+
+        $key = trim($raw);
+
+        if ($key === '') {
+            return [null, null];
+        }
+
+        if (strlen($key) > self::IDEMPOTENCY_KEY_MAX) {
+            return [null, sprintf('The idempotency key cannot be longer than %d characters.', self::IDEMPOTENCY_KEY_MAX)];
+        }
+
+        return [$key, null];
+    }
+
     /** @return array<string, mixed> */
     private function payload(Request $request): array
     {
@@ -799,22 +984,19 @@ class PosController extends AbstractController
         return $user;
     }
 
-    /** @return array<string, mixed>|null */
-    private function lastClosedShiftSummary(User $cashier): ?array
+    /**
+     * Closed sessions of this cashier, newest first, each with its tank
+     * readings so per-session variance stays reviewable.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function recentClosedShifts(User $cashier): array
     {
-        $shift = $this->em->getRepository(PosShift::class)->findOneBy(
-            ['openedBy' => $cashier, 'status' => PosShift::STATUS_CLOSED],
-            ['closedAt' => 'DESC'],
+        $shifts = $this->em->getRepository(PosShift::class)->findClosed(cashier: $cashier, limit: 5);
+
+        return array_map(
+            fn (PosShift $shift): array => $this->posShiftService->toArray($shift, false),
+            $shifts,
         );
-
-        if ($shift === null) {
-            return null;
-        }
-
-        return [
-            'id' => $shift->getId(),
-            'closedAt' => $shift->getClosedAt()?->format(\DateTimeInterface::ATOM),
-            'variance' => $shift->getVariance(),
-        ];
     }
 }

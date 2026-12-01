@@ -17,6 +17,16 @@ class SupplierController extends AbstractController
 {
     public function __construct(private EntityManagerInterface $em) {}
 
+    /**
+     * Optional free-text request value. A crafted request can send an array
+     * where the form sends a string; it is dropped rather than passed to a
+     * string-typed setter.
+     */
+    private function optionalText(mixed $value): ?string
+    {
+        return is_scalar($value) ? (string) $value : null;
+    }
+
     #[Route('/suppliers', name: 'inventory_suppliers_list', methods: ['GET'])]
     public function listSuppliers(): JsonResponse
     {
@@ -33,15 +43,16 @@ class SupplierController extends AbstractController
     public function createSupplier(Request $request): JsonResponse
     {
         $data = $request->request->all();
-        if (empty($data['name'])) {
+        $name = $this->optionalText($data['name'] ?? null) ?? '';
+        if ($name === '') {
             return $this->json(['error' => 'Name is required'], Response::HTTP_BAD_REQUEST);
         }
 
         $s = new Supplier();
-        $s->setName($data['name']);
-        $s->setContact($data['contact'] ?? null);
-        $s->setAddress($data['address'] ?? null);
-        $s->setFuelTypes($data['fuelTypes'] ?? null);
+        $s->setName($name);
+        $s->setContact($this->optionalText($data['contact'] ?? null));
+        $s->setAddress($this->optionalText($data['address'] ?? null));
+        $s->setFuelTypes($this->optionalText($data['fuelTypes'] ?? null));
 
         $this->em->persist($s);
         $this->em->flush();
@@ -54,7 +65,7 @@ class SupplierController extends AbstractController
     public function createInvoice(Supplier $supplier, Request $request): JsonResponse
     {
         $data = $request->request->all();
-        $amount = (float) ($data['amount'] ?? 0);
+        $amount = is_numeric($data['amount'] ?? null) ? (float) $data['amount'] : 0.0;
         if ($amount <= 0) {
             return $this->json(['error' => 'Amount must be positive'], Response::HTTP_BAD_REQUEST);
         }
@@ -63,7 +74,7 @@ class SupplierController extends AbstractController
         $inv->setSupplier($supplier);
         $inv->setAmount($amount);
         $inv->setStatus('pending');
-        $inv->setReference($data['reference'] ?? null);
+        $inv->setReference($this->optionalText($data['reference'] ?? null));
 
         $this->em->persist($inv);
         $this->em->flush();
@@ -76,9 +87,13 @@ class SupplierController extends AbstractController
     public function createDelivery(Supplier $supplier, Request $request): JsonResponse
     {
         $data = $request->request->all();
-        $scheduled = $data['scheduledAt'] ?? null;
+        $scheduled = $this->optionalText($data['scheduledAt'] ?? null);
+        if ($scheduled === null && isset($data['scheduledAt'])) {
+            return $this->json(['error' => 'Invalid scheduled date'], Response::HTTP_BAD_REQUEST);
+        }
+
         try {
-            $dt = $scheduled ? new \DateTime($scheduled) : new \DateTime();
+            $dt = $scheduled !== null && $scheduled !== '' ? new \DateTime($scheduled) : new \DateTime();
         } catch (\Exception $e) {
             return $this->json(['error' => 'Invalid scheduled date'], Response::HTTP_BAD_REQUEST);
         }
@@ -87,7 +102,7 @@ class SupplierController extends AbstractController
         $d->setSupplier($supplier);
         $d->setScheduledAt($dt);
         $d->setStatus('scheduled');
-        $d->setAssignedDriver($data['assignedDriver'] ?? null);
+        $d->setAssignedDriver($this->optionalText($data['assignedDriver'] ?? null));
 
         $this->em->persist($d);
         $this->em->flush();
@@ -100,10 +115,11 @@ class SupplierController extends AbstractController
     public function editSupplier(Supplier $supplier, Request $request): JsonResponse
     {
         $data = $request->request->all();
-        $supplier->setName($data['name'] ?? $supplier->getName());
-        $supplier->setContact($data['contact'] ?? $supplier->getContact());
-        $supplier->setAddress($data['address'] ?? $supplier->getAddress());
-        $supplier->setFuelTypes($data['fuelTypes'] ?? $supplier->getFuelTypes());
+        $name = $this->optionalText($data['name'] ?? null);
+        $supplier->setName($name !== null && $name !== '' ? $name : $supplier->getName());
+        $supplier->setContact($this->optionalText($data['contact'] ?? null) ?? $supplier->getContact());
+        $supplier->setAddress($this->optionalText($data['address'] ?? null) ?? $supplier->getAddress());
+        $supplier->setFuelTypes($this->optionalText($data['fuelTypes'] ?? null) ?? $supplier->getFuelTypes());
         $supplier->setUpdatedAt(new \DateTime());
 
         $this->em->flush();
@@ -129,7 +145,7 @@ class SupplierController extends AbstractController
         $repo = $this->em->getRepository(Supplier::class);
         $qb = $repo->createQueryBuilder('s')->orderBy('s.name', 'ASC');
 
-        $total = (int) $repo->createQueryBuilder('s')->select('COUNT(s.id)')->getQuery()->getSingleScalarResult();
+        $total = (int) $repo->count([]);
 
         $list = $qb->setFirstResult(($page - 1) * $perPage)->setMaxResults($perPage)->getQuery()->getResult();
 
@@ -153,7 +169,6 @@ class SupplierController extends AbstractController
         return $this->render('inventory/suppliers.html.twig', [
             'suppliers' => $list,
             'page' => $page,
-            'per_page' => $perPage,
             'total' => $total,
             'last' => $last,
             'active_deliveries' => $activeDeliveries,

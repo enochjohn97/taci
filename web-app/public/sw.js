@@ -17,6 +17,7 @@ const STATIC_ASSETS = [
 // Requests that must always go to the network, never the cache.
 const NETWORK_ONLY = [
   "/api/",
+  "/pos/api/",
   "/webhook",
   "/login",
   "/logout",

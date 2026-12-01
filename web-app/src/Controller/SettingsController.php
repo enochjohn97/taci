@@ -39,9 +39,15 @@ class SettingsController extends AbstractController
     {
         $user = $this->getUser();
         $data = json_decode($request->getContent(), true);
+        // An array in place of a string must not reach the typed setter.
+        $email = is_array($data) && is_scalar($data['email'] ?? null) ? trim((string) $data['email']) : '';
 
-        if ($data['email'] ?? false) {
-            $user->setEmail($data['email']);
+        if ($email !== '') {
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                return $this->json(['error' => 'Enter a valid email address'], 400);
+            }
+
+            $user->setEmail($email);
         }
 
         $this->em->flush();
@@ -65,9 +71,10 @@ class SettingsController extends AbstractController
         $user = $this->getUser();
         $data = json_decode($request->getContent(), true);
 
-        $currentPassword = $data['currentPassword'] ?? null;
-        $newPassword = $data['newPassword'] ?? null;
-        $confirmPassword = $data['confirmPassword'] ?? null;
+        // Only strings can be hashed/compared; anything else is treated as absent.
+        $currentPassword = is_array($data) && is_string($data['currentPassword'] ?? null) ? $data['currentPassword'] : null;
+        $newPassword = is_array($data) && is_string($data['newPassword'] ?? null) ? $data['newPassword'] : null;
+        $confirmPassword = is_array($data) && is_string($data['confirmPassword'] ?? null) ? $data['confirmPassword'] : null;
 
         if (!$currentPassword || !$newPassword || !$confirmPassword) {
             return $this->json(['error' => 'All fields required'], 400);
@@ -241,6 +248,67 @@ class SettingsController extends AbstractController
         ]);
     }
 
+    /**
+     * Per-tank dip tolerance: the variance a close may accept without an
+     * explicit confirmation. Wider of the litres and percent value wins.
+     */
+    #[Route('/fuel-tanks', name: 'app_settings_fuel_tolerances', methods: ['GET', 'POST'])]
+    #[IsGranted('ROLE_SUPER_ADMIN')]
+    public function fuelTolerances(Request $request): Response
+    {
+        $tanks = $this->em->getRepository(\App\Entity\FuelStock::class)->findBy([], ['fuelType' => 'ASC']);
+
+        if ($request->isMethod('POST')) {
+            if (!$this->isCsrfTokenValid('fuel_dip_tolerance', $request->request->get('_token'))) {
+                $this->addFlash('error', 'Invalid CSRF token.');
+                return $this->redirectToRoute('app_settings_fuel_tolerances');
+            }
+
+            $litresInput = $request->request->all('toleranceLiters');
+            $percentInput = $request->request->all('tolerancePercent');
+
+            try {
+                foreach ($tanks as $tank) {
+                    $id = $tank->getId();
+                    $litres = $litresInput[$id] ?? null;
+                    $percent = $percentInput[$id] ?? null;
+
+                    if (!is_scalar($litres) || !is_scalar($percent)
+                        || !is_numeric(trim((string) $litres)) || !is_numeric(trim((string) $percent))) {
+                        throw new \InvalidArgumentException(sprintf(
+                            'Enter a numeric litres and percent tolerance for %s.',
+                            $tank->getFuelType(),
+                        ));
+                    }
+
+                    $tank->setDipToleranceLiters($litres);
+                    $tank->setDipTolerancePercent($percent);
+                }
+            } catch (\InvalidArgumentException $e) {
+                $this->addFlash('error', $e->getMessage());
+                return $this->redirectToRoute('app_settings_fuel_tolerances');
+            }
+
+            $this->em->flush();
+
+            $audit = new AuditLog();
+            $audit->setUser($this->getUser());
+            $audit->setAction('Tank Dip Tolerance Updated');
+            $audit->setModule('Fuel');
+            $audit->setDescription('Tank dip tolerances updated for ' . count($tanks) . ' tank(s)');
+            $audit->setIpAddress($request->getClientIp());
+            $this->em->persist($audit);
+            $this->em->flush();
+
+            $this->addFlash('success', 'Tank dip tolerances updated.');
+            return $this->redirectToRoute('app_settings_fuel_tolerances');
+        }
+
+        return $this->render('settings/fuel-tolerances.html.twig', [
+            'tanks' => $tanks,
+        ]);
+    }
+
     #[Route('/admin/sub-admin/create', name: 'app_settings_sub_admin_create', methods: ['GET', 'POST'])]
     #[IsGranted('ROLE_SUPER_ADMIN')]
     public function createSubAdmin(Request $request): Response
@@ -251,11 +319,14 @@ class SettingsController extends AbstractController
                 return $this->redirectToRoute('app_settings_sub_admin_create');
             }
 
+            // Request values arrive as scalars for a normal form post, but a
+            // crafted body can send arrays; treat anything non-string as missing
+            // so it lands on the validation errors instead of a TypeError.
             $data = $request->request->all();
-            $username = trim($data['username'] ?? '');
-            $email = trim($data['email'] ?? '');
-            $password = $data['password'] ?? '';
-            $confirmPassword = $data['confirm_password'] ?? '';
+            $username = is_string($data['username'] ?? null) ? trim($data['username']) : '';
+            $email = is_string($data['email'] ?? null) ? trim($data['email']) : '';
+            $password = is_string($data['password'] ?? null) ? $data['password'] : '';
+            $confirmPassword = is_string($data['confirm_password'] ?? null) ? $data['confirm_password'] : '';
 
             // Validation
             $errors = [];

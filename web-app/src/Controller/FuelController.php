@@ -113,7 +113,11 @@ class FuelController extends AbstractController
         if (!$data || !isset($data['entryId'])) {
             return $this->json(['error' => 'Invalid data: entryId is required'], 400);
         }
-        $entryId = $data['entryId'];
+        $entryId = is_numeric($data['entryId']) ? (int) $data['entryId'] : 0;
+        if ($entryId <= 0) {
+            return $this->json(['error' => 'Invalid data: entryId is required'], 400);
+        }
+
         $daysInPeriod = (int) ($data['daysInPeriod'] ?? 30);
         $goodDayMultiplier = (float) ($data['goodDayMultiplier'] ?? 1.2);
         $badDayMultiplier = (float) ($data['badDayMultiplier'] ?? 0.8);

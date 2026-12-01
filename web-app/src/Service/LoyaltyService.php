@@ -75,7 +75,10 @@ class LoyaltyService
 
         $loyalty = $this->getOrCreateLoyaltyAccount($customer);
         $points = Money::toFloat($sale->getTotalAmount()) * $this->pointsPerNaira;
-        $loyalty->setPointsBalance($loyalty->getPointsBalance() - $points);
+
+        // The customer may already have spent these points on another sale: the
+        // reversal must not push the wallet below zero.
+        $loyalty->setPointsBalance(max(0.0, $loyalty->getPointsBalance() - $points));
         $loyalty->setTotalPointsEarned(max(0, $loyalty->getTotalPointsEarned() - $points));
         $loyalty->setTotalSpend(max(0, $loyalty->getTotalSpend() - Money::toFloat($sale->getTotalAmount())));
         $loyalty->updateTier();

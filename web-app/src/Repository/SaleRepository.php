@@ -4,6 +4,7 @@
 namespace App\Repository;
 
 use App\Entity\Sale;
+use App\Entity\User;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\Persistence\ManagerRegistry;
 
@@ -57,6 +58,32 @@ class SaleRepository extends ServiceEntityRepository
             ->setParameter('status', 'completed')
             ->getQuery()
             ->getSingleScalarResult() ?? 0;
+    }
+
+    /**
+     * Completed sales that belong to no till session, so no shift's cash
+     * reconciliation can include them. Typical case: an offline sale synced
+     * after its cashier's session had already closed.
+     *
+     * @return Sale[]
+     */
+    public function findUnassignedCompleted(\DateTimeInterface $from, \DateTimeInterface $to, ?User $cashier = null): array
+    {
+        $qb = $this->createQueryBuilder('s')
+            ->where('s.shift IS NULL')
+            ->andWhere('s.status = :status')
+            ->andWhere('s.createdAt >= :from')
+            ->andWhere('s.createdAt <= :to')
+            ->setParameter('status', 'completed')
+            ->setParameter('from', $from)
+            ->setParameter('to', $to)
+            ->orderBy('s.createdAt', 'DESC');
+
+        if ($cashier !== null) {
+            $qb->andWhere('s.cashier = :cashier')->setParameter('cashier', $cashier);
+        }
+
+        return $qb->getQuery()->getResult();
     }
 
     public function findByDateRange(\DateTime $start, \DateTime $end)

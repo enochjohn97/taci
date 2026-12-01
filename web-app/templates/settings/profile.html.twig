@@ -7,16 +7,6 @@
     <div class="row justify-content-center">
         <div class="col-lg-8">
 
-            {# Flash messages #}
-            {% for label, messages in app.flashes %}
-                {% for message in messages %}
-                    <div class="alert alert-{{ label == 'error' ? 'danger' : label }} alert-dismissible fade show" role="alert">
-                        {{ message }}
-                        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-                    </div>
-                {% endfor %}
-            {% endfor %}
-
             <div class="card shadow-sm mb-4">
                 <div class="card-header d-flex align-items-center gap-2">
                     <div class="avatar rounded-circle bg-primary d-flex align-items-center justify-content-center" style="width:48px;height:48px;">
@@ -103,12 +93,12 @@ document.getElementById('profileForm').addEventListener('submit', async function
         });
         const data = await res.json();
         if (data.success) {
-            showToast('Profile updated successfully.', 'success');
+            toast.success('Profile updated successfully.');
         } else {
-            showToast(data.error || 'Update failed.', 'danger');
+            toast.error(data.error || 'Update failed.');
         }
     } catch(err) {
-        showToast('Network error.', 'danger');
+        toast.error('Network error.');
     }
     btn.disabled = false;
     btn.innerHTML = '<i class="bi bi-check-lg me-1"></i> Save Changes';
@@ -128,13 +118,13 @@ document.getElementById('passwordForm').addEventListener('submit', async functio
         });
         const data = await res.json();
         if (data.success) {
-            showToast('Password changed successfully.', 'success');
+            toast.success('Password changed successfully.');
             this.reset();
         } else {
-            showToast(data.error || 'Failed to change password.', 'danger');
+            toast.error(data.error || 'Failed to change password.');
         }
     } catch(err) {
-        showToast('Network error.', 'danger');
+        toast.error('Network error.');
     }
     btn.disabled = false;
 });
@@ -144,29 +134,9 @@ document.getElementById('darkModeToggle').addEventListener('change', async funct
         const res = await fetch('{{ path('app_settings_dark_mode_toggle') }}', {method: 'POST'});
         const data = await res.json();
         if (data.success) {
-            document.body.classList.toggle('dark-mode', data.darkModeEnabled);
+            document.body.setAttribute('data-theme', data.darkModeEnabled ? 'dark' : 'light');
         }
     } catch(err) {}
 });
-
-function showToast(msg, type) {
-    const container = document.getElementById('toastContainer') || (() => {
-        const c = document.createElement('div');
-        c.id = 'toastContainer';
-        c.className = 'position-fixed bottom-0 end-0 p-3';
-        c.style.zIndex = 9999;
-        document.body.appendChild(c);
-        return c;
-    })();
-    const id = 'toast' + Date.now();
-    container.insertAdjacentHTML('beforeend', `
-        <div id="${id}" class="toast align-items-center text-white bg-${type} border-0 show" role="alert">
-            <div class="d-flex">
-                <div class="toast-body">${msg}</div>
-                <button type="button" class="btn-close btn-close-white me-2 m-auto" data-bs-dismiss="toast"></button>
-            </div>
-        </div>`);
-    setTimeout(() => document.getElementById(id)?.remove(), 4000);
-}
 </script>
 {% endblock %}

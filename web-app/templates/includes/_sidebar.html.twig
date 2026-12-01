@@ -41,6 +41,16 @@
 			</a>
 		</li>
 
+		{# Closed till sessions — Manager and above #}
+		{% if is_granted('ROLE_MANAGER') %}
+			<li class="sb-item">
+				<a class="sb-link {% if app.request.get('_route') == 'app_till_sessions_report' %}active{% endif %}" href="{{ path('app_till_sessions_report') }}" data-tooltip="Till sessions">
+					<i class="fa-solid fa-cash-register sb-icon"></i>
+					<span class="sb-label">Till Sessions</span>
+				</a>
+			</li>
+		{% endif %}
+
 		{# Fuel Management — Super Admin & Sub-Admin #}
 		{% if is_granted('ROLE_SUPER_ADMIN') or is_granted('ROLE_SUB_ADMIN') %}
 			{% set fuelOpen = app.request.get('_route') starts with 'app_fuel' %}

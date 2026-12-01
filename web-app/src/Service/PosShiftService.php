@@ -18,6 +18,7 @@ class PosShiftService
     public function __construct(
         private EntityManagerInterface $em,
         private PosShiftRepository $shifts,
+        private FuelStockService $fuelStock,
     ) {
     }
 
@@ -181,6 +182,10 @@ class PosShiftService
         if ($withSummary && $shift->isOpen()) {
             $payload['live'] = $this->summary($shift);
         }
+
+        // A closed session keeps its dips; an open one may already hold readings
+        // that were measured outside tolerance and are waiting for confirmation.
+        $payload['tankReadings'] = $this->fuelStock->readingsForShift($shift);
 
         return $payload;
     }

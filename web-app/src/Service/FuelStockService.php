@@ -89,25 +89,177 @@ class FuelStockService
         return $movements;
     }
 
-    public function recordDip(string $fuelType, mixed $liters, PosShift $shift, User $actor): FuelStockMovement
+    /**
+     * Record a physical tank dip measured against the fuel ledger and reconcile
+     * the tank to that reading.
+     *
+     * The dip row keeps the measurement (litres read, what the ledger expected,
+     * and the variance between them). The variance is then posted as its own
+     * adjustment movement and the tank balance is set to the measured litres, so
+     * every row's balance_after stays a true running balance and the next shift
+     * starts from what is actually in the tank instead of theory.
+     */
+    public function recordDip(string $fuelType, mixed $liters, PosShift $shift, User $actor, bool $confirmVariance = false): FuelStockMovement
     {
-        $measured = Money::normalise($liters, Money::VOLUME_SCALE);
-        if (Money::isNegative($measured)) {
-            throw new \InvalidArgumentException('A tank dip cannot be negative.');
-        }
-
         $stock = $this->stockFor($fuelType);
+        $review = self::reviewDip(
+            $stock->getLitersOnHand(),
+            $liters,
+            $stock->getDipToleranceLiters(),
+            $stock->getDipTolerancePercent(),
+        );
+
         $movement = new FuelStockMovement();
         $movement->setFuelStock($stock);
         $movement->setType(FuelStockMovement::TYPE_DIP);
-        $movement->setLiters($measured);
-        $movement->setBalanceAfter($stock->getLitersOnHand());
+        $movement->setLiters($review['physical']);
+        $movement->setBalanceAfter($review['expected']);
+        $movement->setVariance($review['variance']);
         $movement->setShift($shift);
         $movement->setPerformedBy($actor);
         $movement->setReference(sprintf('DIP#%s#%s', $shift->getId(), $stock->getFuelType()));
         $this->em->persist($movement);
 
+        // A reading far outside the tank's tolerance is the classic mistyped
+        // digit. Keep the measurement, but leave the ledger alone until someone
+        // explicitly confirms that the tank really holds that much.
+        if (!$review['withinTolerance'] && !$confirmVariance) {
+            $movement->setPendingConfirmation(true);
+
+            return $movement;
+        }
+
+        $stock->setLitersOnHand($review['physical']);
+        $this->em->persist($stock);
+
+        if (!Money::isZero($review['variance'])) {
+            // Direction comes from balance_after; litres stay a positive magnitude.
+            $magnitude = Money::isNegative($review['variance'])
+                ? Money::sub('0', $review['variance'])
+                : $review['variance'];
+
+            $adjustment = new FuelStockMovement();
+            $adjustment->setFuelStock($stock);
+            $adjustment->setType(FuelStockMovement::TYPE_ADJUSTMENT);
+            $adjustment->setLiters($magnitude);
+            $adjustment->setBalanceAfter($review['physical']);
+            $adjustment->setShift($shift);
+            $adjustment->setPerformedBy($actor);
+            $adjustment->setReference(sprintf('DIP#%s#%s', $shift->getId(), $stock->getFuelType()));
+            $this->em->persist($adjustment);
+        }
+
         return $movement;
+    }
+
+    /**
+     * Drop dips still awaiting confirmation for a session, so a retried close
+     * replaces the previous pending reading instead of stacking another one.
+     */
+    public function clearPendingDips(PosShift $shift): void
+    {
+        $pending = $this->em->getRepository(FuelStockMovement::class)->findBy([
+            'shift' => $shift,
+            'type' => FuelStockMovement::TYPE_DIP,
+            'pendingConfirmation' => true,
+        ]);
+
+        foreach ($pending as $movement) {
+            $this->em->remove($movement);
+        }
+    }
+
+    /**
+     * Measure a dip against the ledger and decide whether its variance sits
+     * inside the tank's tolerance: the larger of the allowed litres and the
+     * allowed percentage of the expected balance.
+     *
+     * @return array{expected: string, physical: string, variance: string, allowedLiters: string, withinTolerance: bool}
+     */
+    public static function reviewDip(
+        mixed $ledgerLiters,
+        mixed $physicalLiters,
+        mixed $toleranceLiters = 0,
+        mixed $tolerancePercent = 0,
+    ): array {
+        $reconciled = self::reconcileDip($ledgerLiters, $physicalLiters);
+        $allowed = self::toleranceBand($reconciled['expected'], $toleranceLiters, $tolerancePercent);
+        $magnitude = Money::isNegative($reconciled['variance'])
+            ? Money::sub('0', $reconciled['variance'])
+            : $reconciled['variance'];
+
+        return $reconciled + [
+            'allowedLiters' => $allowed,
+            'withinTolerance' => Money::compare($magnitude, $allowed) <= 0,
+        ];
+    }
+
+    /** Allowed dip variance in litres for an expected balance. */
+    public static function toleranceBand(mixed $expectedLiters, mixed $toleranceLiters = 0, mixed $tolerancePercent = 0): string
+    {
+        $litres = Money::normalise($toleranceLiters, Money::VOLUME_SCALE);
+        $percent = Money::normalise($tolerancePercent, 2);
+
+        if (Money::isNegative($litres)) {
+            $litres = '0.0000';
+        }
+        if (Money::isNegative($percent)) {
+            $percent = '0.00';
+        }
+
+        $fromPercent = Money::mul($expectedLiters, Money::divide($percent, 100));
+
+        return Money::compare($litres, $fromPercent) >= 0 ? $litres : $fromPercent;
+    }
+
+    /**
+     * Physical reading against the ledger: variance = physical - expected.
+     * Negative means the tank is short of what the books claim.
+     *
+     * @return array{expected: string, physical: string, variance: string}
+     */
+    public static function reconcileDip(mixed $ledgerLiters, mixed $physicalLiters): array
+    {
+        $expected = Money::normalise($ledgerLiters, Money::VOLUME_SCALE);
+        $physical = Money::normalise($physicalLiters, Money::VOLUME_SCALE);
+
+        if (Money::isNegative($expected) || Money::isNegative($physical)) {
+            throw new \InvalidArgumentException('Tank dip readings cannot be negative.');
+        }
+
+        return [
+            'expected' => $expected,
+            'physical' => $physical,
+            'variance' => Money::sub($physical, $expected),
+        ];
+    }
+
+    /**
+     * The dip readings taken during a till session, per tank.
+     *
+     * @return array<int, array{fuelType: string, expectedLiters: string, physicalLiters: string, variance: string, pending: bool, recordedAt: string, recordedBy: string}>
+     */
+    public function readingsForShift(PosShift $shift): array
+    {
+        $movements = $this->em->getRepository(FuelStockMovement::class)->findBy(
+            ['shift' => $shift, 'type' => FuelStockMovement::TYPE_DIP],
+            ['id' => 'ASC'],
+        );
+
+        $readings = [];
+        foreach ($movements as $movement) {
+            $readings[] = [
+                'fuelType' => $movement->getFuelStock()->getFuelType(),
+                'expectedLiters' => $movement->getBalanceAfter(),
+                'physicalLiters' => $movement->getLiters(),
+                'variance' => $movement->getReconciliationVariance() ?? '0.0000',
+                'pending' => $movement->isPendingConfirmation(),
+                'recordedAt' => $movement->getCreatedAt()->format(\DateTimeInterface::ATOM),
+                'recordedBy' => $movement->getPerformedBy()->getUserIdentifier(),
+            ];
+        }
+
+        return $readings;
     }
 
     /**

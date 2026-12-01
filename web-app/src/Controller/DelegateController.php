@@ -46,8 +46,10 @@ class DelegateController extends AbstractController
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
             
-            $fullName = $data['full_name'] ?? '';
-            $email = $data['email'] ?? '';
+            // Arrays can arrive in place of form strings; treat them as missing
+            // so validation answers instead of a TypeError.
+            $fullName = is_scalar($data['full_name'] ?? null) ? trim((string) $data['full_name']) : '';
+            $email = is_scalar($data['email'] ?? null) ? trim((string) $data['email']) : '';
             $permissionLevel = $data['permission_level'] ?? 'general';
             $selectedPermissions = $data['permissions'] ?? [];
 

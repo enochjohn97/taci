@@ -1,0 +1,268 @@
+{% extends "base.html.twig" %}
+
+{% block title %}Till Sessions – {{ app_name }}{% endblock %}
+
+{% block content %}
+<div class="page-header d-print-none">
+    <div class="container-xl">
+        <div class="row align-items-center">
+            <div class="col">
+                <nav aria-label="breadcrumb">
+                    <ol class="breadcrumb mb-1" style="font-size:0.8rem;">
+                        <li class="breadcrumb-item"><a href="{{ path('app_dashboard') }}">Overview</a></li>
+                        <li class="breadcrumb-item active">Till Sessions</li>
+                    </ol>
+                </nav>
+                <h2 class="page-title mt-1">
+                    <i class="bi bi-cash-register me-2"></i>Closed Till Sessions
+                </h2>
+                <div class="text-muted small">Every cashier's closed sessions, with the drawer reconciliation and the tank dips recorded while the session was open.</div>
+            </div>
+        </div>
+
+        <form method="GET" action="{{ path('app_till_sessions_report') }}" class="row g-2 align-items-end mt-3">
+            <div class="col-sm-4 col-md-3">
+                <label class="form-label small mb-1" for="cashierFilter">Cashier</label>
+                <select name="cashier" id="cashierFilter" class="form-select form-select-sm">
+                    <option value="">All cashiers</option>
+                    {% for c in cashiers %}
+                        <option value="{{ c.id }}" {% if cashier_id == c.id %}selected{% endif %}>{{ c.username }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1" for="fromFilter">Closed from</label>
+                <input type="date" name="from" id="fromFilter" class="form-control form-control-sm" value="{{ from|date('Y-m-d') }}">
+            </div>
+            <div class="col-6 col-md-2">
+                <label class="form-label small mb-1" for="toFilter">Closed to</label>
+                <input type="date" name="to" id="toFilter" class="form-control form-control-sm" value="{{ to|date('Y-m-d') }}">
+            </div>
+            <div class="col-auto">
+                <button type="submit" class="btn btn-sm btn-primary">Apply</button>
+                <a class="btn btn-sm btn-outline-secondary" href="{{ path('app_till_sessions_report') }}">Reset</a>
+            </div>
+        </form>
+    </div>
+</div>
+
+<div class="page-wrapper mt-4">
+    <div class="container-xl">
+        {% set netVarianceShort = totals.variance < 0 %}
+
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg-3">
+                <div class="card kpi-card shadow-sm border-0 p-4">
+                    <div class="text-muted small fw-bold text-uppercase mb-1">Sessions Reviewed</div>
+                    <div class="h2 mb-0 text-primary">{{ totals.sessions }}</div>
+                    <div class="small text-muted">{{ totals.balanced }} balanced</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card kpi-card shadow-sm border-0 p-4">
+                    <div class="text-muted small fw-bold text-uppercase mb-1">Net Cash Variance</div>
+                    <div class="h2 mb-0 {{ netVarianceShort ? 'text-danger' : (totals.variance > 0 ? 'text-success' : 'text-muted') }}">
+                        {{ netVarianceShort ? '-' : (totals.variance > 0 ? '+' : '') }}₦{{ totals.variance|abs|number_format(2) }}
+                    </div>
+                    <div class="small text-muted">counted &minus; expected, all sessions</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card kpi-card shadow-sm border-0 p-4">
+                    <div class="text-muted small fw-bold text-uppercase mb-1">Short / Over</div>
+                    <div class="h2 mb-0">
+                        <span class="text-danger">{{ totals.short }}</span>
+                        <span class="text-muted">/</span>
+                        <span class="text-success">{{ totals.over }}</span>
+                    </div>
+                    <div class="small text-muted">sessions short / over</div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="card kpi-card shadow-sm border-0 p-4">
+                    <div class="text-muted small fw-bold text-uppercase mb-1">Tank Dips</div>
+                    <div class="h2 mb-0 text-info">{{ totals.readings }}</div>
+                    <div class="small text-muted">
+                        {% if totals.pending > 0 %}
+                            {{ totals.pending }} awaiting confirmation
+                        {% else %}
+                            all confirmed
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm border-0">
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Cashier</th>
+                            <th>Session</th>
+                            <th class="text-end">Float</th>
+                            <th class="text-end">Cash Sales</th>
+                            <th class="text-end">Card / Transfer</th>
+                            <th class="text-end">Expected</th>
+                            <th class="text-end">Counted</th>
+                            <th class="text-end">Variance</th>
+                            <th class="text-center">Dips</th>
+                            <th></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for s in sessions %}
+                        {% set pendingDips = s.tankReadings|filter(r => r.pending)|length %}
+                        <tr>
+                            <td class="fw-semibold">{{ s.openedBy }}</td>
+                            <td>
+                                <div class="small">{{ s.openedAt|date('d M Y, H:i') }}</div>
+                                <div class="small text-muted">
+                                    closed {{ s.closedAt ? s.closedAt|date('d M Y, H:i') : '—' }}
+                                    &middot; {{ s.transactionCount }} sale{{ s.transactionCount == 1 ? '' : 's' }}
+                                </div>
+                                {% if s.notes %}
+                                    <div class="small text-muted fst-italic">{{ s.notes }}</div>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">₦{{ s.openingFloat|number_format(2) }}</td>
+                            <td class="text-end">₦{{ s.cashSales|number_format(2) }}</td>
+                            <td class="text-end text-muted">₦{{ s.cashlessSales|number_format(2) }}</td>
+                            <td class="text-end">₦{{ s.expectedCash|number_format(2) }}</td>
+                            <td class="text-end">₦{{ s.countedCash|number_format(2) }}</td>
+                            <td class="text-end fw-bold">
+                                {% if s.varianceState == 'short' %}
+                                    <span class="text-danger">-₦{{ s.variance|abs|number_format(2) }}</span>
+                                {% elseif s.varianceState == 'over' %}
+                                    <span class="text-success">+₦{{ s.variance|abs|number_format(2) }}</span>
+                                {% else %}
+                                    <span class="text-muted">₦0.00</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-center">
+                                {% if s.tankReadings %}
+                                    {{ s.tankReadings|length }}
+                                    {% if pendingDips > 0 %}
+                                        <span class="badge bg-warning text-dark ms-1">{{ pendingDips }} pending</span>
+                                    {% endif %}
+                                {% else %}
+                                    <span class="text-muted">—</span>
+                                {% endif %}
+                            </td>
+                            <td class="text-end">
+                                {% if s.tankReadings %}
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            onclick="document.getElementById('readings-{{ s.id }}').classList.toggle('d-none')">
+                                        Readings
+                                    </button>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% if s.tankReadings %}
+                        <tr id="readings-{{ s.id }}" class="d-none">
+                            <td colspan="10" class="bg-light">
+                                <div class="px-2 py-1">
+                                    <div class="small fw-bold text-uppercase text-muted mb-2">Tank readings &middot; {{ s.openedBy }} &middot; {{ s.openedAt|date('d M Y, H:i') }}</div>
+                                    <table class="table table-sm align-middle mb-0">
+                                        <thead>
+                                            <tr>
+                                                <th>Tank</th>
+                                                <th class="text-end">Expected (L)</th>
+                                                <th class="text-end">Physical (L)</th>
+                                                <th class="text-end">Variance (L)</th>
+                                                <th>Recorded</th>
+                                                <th>By</th>
+                                                <th>Status</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            {% for r in s.tankReadings %}
+                                            <tr>
+                                                <td class="fw-semibold">{{ r.fuelType }}</td>
+                                                <td class="text-end">{{ r.expectedLiters|number_format(2) }}</td>
+                                                <td class="text-end">{{ r.physicalLiters|number_format(2) }}</td>
+                                                <td class="text-end {% if r.variance < 0 %}text-danger{% elseif r.variance > 0 %}text-success{% endif %}">
+                                                    {{ r.variance|number_format(2) }}
+                                                </td>
+                                                <td class="small">{{ r.recordedAt|date('d M Y, H:i') }}</td>
+                                                <td class="small">{{ r.recordedBy }}</td>
+                                                <td>
+                                                    {% if r.pending %}
+                                                        <span class="badge bg-warning text-dark">Awaiting confirmation</span>
+                                                    {% else %}
+                                                        <span class="badge bg-success-subtle text-success-emphasis">Confirmed</span>
+                                                    {% endif %}
+                                                </td>
+                                            </tr>
+                                            {% endfor %}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endif %}
+                        {% else %}
+                        <tr>
+                            <td colspan="10" class="text-center text-muted py-4">No closed till sessions match these filters.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="card shadow-sm border-0 mt-4">
+            <div class="card-header bg-white">
+                <div class="d-flex flex-wrap justify-content-between align-items-start gap-3">
+                    <div>
+                        <h3 class="card-title mb-1">
+                            <i class="bi bi-exclamation-triangle me-2 text-warning"></i>Unassigned Sales
+                            <span class="badge bg-secondary ms-1">{{ unassigned_sales|length }}</span>
+                        </h3>
+                        <div class="small text-muted">
+                            Completed sales recorded outside any till session — for example an offline sale synced after its session had closed.
+                            No drawer count above includes them, so their takings are totalled here to be accounted for.
+                            The same cashier and date filters apply, matched on when the sale was recorded rather than on when a session closed.
+                        </div>
+                    </div>
+                    <div class="small text-end">
+                        <div><span class="text-muted">Cash</span> <span class="fw-bold">₦{{ unassigned_totals.cash|number_format(2) }}</span></div>
+                        <div><span class="text-muted">Card / Transfer</span> <span class="fw-bold">₦{{ unassigned_totals.cashless|number_format(2) }}</span></div>
+                        <div><span class="text-muted">Total</span> <span class="fw-bold">₦{{ unassigned_totals.total|number_format(2) }}</span></div>
+                    </div>
+                </div>
+            </div>
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Sale</th>
+                            <th>Recorded</th>
+                            <th>Cashier</th>
+                            <th>Method</th>
+                            <th class="text-end">Amount</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for u in unassigned_sales %}
+                        <tr>
+                            <td class="fw-semibold">#{{ u.id }}</td>
+                            <td class="small">{{ u.createdAt|date('d M Y, H:i') }}</td>
+                            <td class="small">{{ u.cashier }}</td>
+                            <td>
+                                <span class="badge {{ u.cash ? 'bg-success-subtle text-success-emphasis' : 'bg-info-subtle text-info-emphasis' }}">{{ u.paymentMethod|capitalize }}</span>
+                            </td>
+                            <td class="text-end fw-bold">₦{{ u.total|number_format(2) }}</td>
+                        </tr>
+                        {% else %}
+                        <tr>
+                            <td colspan="5" class="text-center text-muted py-3">No completed sales outside a till session in this window.</td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -14,6 +14,7 @@ use Doctrine\ORM\Mapping as ORM;
 #[ORM\Index(columns: ['cashier_id'], name: 'idx_cashier')]
 #[ORM\Index(columns: ['created_at'], name: 'idx_created_at')]
 #[ORM\Index(columns: ['pos_shift_id'], name: 'idx_sales_pos_shift')]
+#[ORM\UniqueConstraint(name: 'uniq_sales_cashier_idempotency', columns: ['cashier_id', 'idempotency_key'])]
 class Sale
 {
     #[ORM\Id]
@@ -43,6 +44,14 @@ class Sale
 
     #[ORM\Column(type: 'string', length: 50)]
     private string $paymentMethod; // cash, card, transfer, pos, paystack
+
+    /**
+     * Key supplied by the register for the submission that created this sale.
+     * A retried or double-submitted sale reuses it so the request resolves to
+     * this row instead of charging and debiting stock a second time.
+     */
+    #[ORM\Column(type: 'string', length: 80, nullable: true)]
+    private ?string $idempotencyKey = null;
 
     #[ORM\Column(type: 'string', length: 50, options: ['default' => 'completed'])]
     private string $status = 'completed'; // completed, voided, refunded
@@ -150,6 +159,17 @@ class Sale
     public function setStatus(string $status): self
     {
         $this->status = $status;
+        return $this;
+    }
+
+    public function getIdempotencyKey(): ?string
+    {
+        return $this->idempotencyKey;
+    }
+
+    public function setIdempotencyKey(?string $idempotencyKey): self
+    {
+        $this->idempotencyKey = $idempotencyKey;
         return $this;
     }
 

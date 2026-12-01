@@ -20,6 +20,42 @@ class InventoryController extends AbstractController
 {
     public function __construct(private EntityManagerInterface $em) {}
 
+    /**
+     * Normalises the product form body. A crafted request can send arrays where
+     * the form sends strings, so anything that is not a scalar is treated as
+     * missing and fails validation instead of reaching a typed setter.
+     *
+     * @param array<string, mixed> $data
+     * @return array{0: array{name: string, description: ?string, category: string, barcode: string, unitPrice: float, stockQuantity: int, reorderLevel: int, costPrice: float}, 1: ?string}
+     */
+    private function productInput(array $data): array
+    {
+        $text = static fn (string $key): string => is_scalar($data[$key] ?? null) ? trim((string) $data[$key]) : '';
+        $int = static fn (string $key): int => is_numeric($data[$key] ?? null) ? (int) $data[$key] : 0;
+        $float = static fn (string $key): float => is_numeric($data[$key] ?? null) ? (float) $data[$key] : 0.0;
+
+        $description = $text('description');
+        $values = [
+            'name' => $text('name'),
+            'description' => $description !== '' ? $description : null,
+            'category' => $text('category'),
+            'barcode' => $text('barcode'),
+            'unitPrice' => $float('unitPrice'),
+            'stockQuantity' => $int('stockQuantity'),
+            'reorderLevel' => $int('reorderLevel'),
+            'costPrice' => $float('costPrice'),
+        ];
+
+        $invalid = null;
+        if ($values['name'] === '' || $values['barcode'] === '' || $values['category'] === '') {
+            $invalid = 'Product name, category, and barcode are required';
+        } elseif (!is_numeric($data['unitPrice'] ?? null)) {
+            $invalid = 'A numeric unit price is required';
+        }
+
+        return [$values, $invalid];
+    }
+
     #[Route('', name: 'app_inventory_dashboard')]
     public function dashboard(): Response
     {
@@ -86,20 +122,22 @@ class InventoryController extends AbstractController
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
             
-            if (empty($data['name']) || empty($data['barcode']) || empty($data['unitPrice'])) {
-                $this->addFlash('error', 'Product name, barcode, and unit price are required');
+            [$values, $invalid] = $this->productInput($data);
+
+            if ($invalid !== null) {
+                $this->addFlash('error', $invalid);
                 return $this->redirectToRoute('app_inventory_product_new');
             }
 
             $product = new Product();
-            $product->setName($data['name']);
-            $product->setDescription($data['description'] ?? null);
-            $product->setCategory($data['category']);
-            $product->setBarcode($data['barcode']);
-            $product->setUnitPrice((float) $data['unitPrice']);
-            $product->setStockQuantity((int) $data['stockQuantity']);
-            $product->setReorderLevel((int) $data['reorderLevel']);
-            $product->setCostPrice((float) ($data['costPrice'] ?? 0));
+            $product->setName($values['name']);
+            $product->setDescription($values['description']);
+            $product->setCategory($values['category']);
+            $product->setBarcode($values['barcode']);
+            $product->setUnitPrice($values['unitPrice']);
+            $product->setStockQuantity($values['stockQuantity']);
+            $product->setReorderLevel($values['reorderLevel']);
+            $product->setCostPrice($values['costPrice']);
 
             /** @var UploadedFile|null $image */
             $image = $request->files->get('image');
@@ -157,13 +195,20 @@ class InventoryController extends AbstractController
         if ($request->isMethod('POST')) {
             $data = $request->request->all();
 
-            $product->setName($data['name']);
-            $product->setDescription($data['description'] ?? null);
-            $product->setCategory($data['category']);
-            $product->setBarcode($data['barcode']);
-            $product->setUnitPrice((float) $data['unitPrice']);
-            $product->setReorderLevel((int) $data['reorderLevel']);
-            $product->setCostPrice((float) ($data['costPrice'] ?? 0));
+            [$values, $invalid] = $this->productInput($data);
+
+            if ($invalid !== null) {
+                $this->addFlash('error', $invalid);
+                return $this->redirectToRoute('app_inventory_product_edit', ['id' => $product->getId()]);
+            }
+
+            $product->setName($values['name']);
+            $product->setDescription($values['description']);
+            $product->setCategory($values['category']);
+            $product->setBarcode($values['barcode']);
+            $product->setUnitPrice($values['unitPrice']);
+            $product->setReorderLevel($values['reorderLevel']);
+            $product->setCostPrice($values['costPrice']);
 
             /** @var UploadedFile|null $image */
             $image = $request->files->get('image');
@@ -231,8 +276,13 @@ class InventoryController extends AbstractController
         $this->denyAccessUnlessGranted('ROLE_MANAGER');
 
         $data = json_decode($request->getContent(), true);
+
+        if (!is_array($data) || !is_numeric($data['quantity'] ?? null)) {
+            return $this->json(['error' => 'A numeric quantity is required'], Response::HTTP_BAD_REQUEST);
+        }
+
         $quantity = (int) $data['quantity'];
-        $notes = $data['notes'] ?? null;
+        $notes = is_scalar($data['notes'] ?? null) ? (string) $data['notes'] : null;
 
         $oldStock = $product->getStockQuantity();
         $newStock = $oldStock + $quantity;

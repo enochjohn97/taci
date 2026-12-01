@@ -5,6 +5,7 @@ namespace App\Controller;
 
 use Doctrine\ORM\EntityManagerInterface;
 use App\Entity\Sale;
+use App\Service\Money;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\Routing\Attribute\Route;
@@ -30,49 +31,51 @@ class SalesController extends AbstractController
             ->getQuery()
             ->getResult();
 
-        $totalRevenue = 0;
+        $totalRevenue = '0.0000';
         $transactionCount = 0;
         $filteredSales = [];
         $totalVolume = 0; // For fuel
         
         foreach ($sales as $sale) {
             $includeSale = false;
-            $saleTotal = 0;
             $saleVolume = 0;
             
             foreach ($sale->getItems() as $item) {
                 $product = $item->getProduct();
                 if ($product) {
                     $cat = strtolower($product->getCategory());
-                    $isFuel = in_array($cat, ['pms', 'ago', 'dpk', 'fuel']);
+                    $isFuel = in_array($cat, ['pms', 'ago', 'dpk', 'fuel'], true);
                     
-                    if ($categoryFilter === 'fuel' && $isFuel) {
+                    if ($categoryFilter === null
+                        || ($categoryFilter === 'fuel' && $isFuel)
+                        || ($categoryFilter === 'store' && !$isFuel)) {
                         $includeSale = true;
-                        $saleTotal += $item->getSubtotal();
+                    }
+
+                    if ($isFuel && ($categoryFilter === null || $categoryFilter === 'fuel')) {
                         $saleVolume += $item->getQuantity();
-                    } elseif ($categoryFilter === 'store' && !$isFuel) {
-                        $includeSale = true;
-                        $saleTotal += $item->getSubtotal();
-                    } elseif (!$categoryFilter) {
-                        $includeSale = true;
-                        $saleTotal += $item->getSubtotal();
-                        if ($isFuel) $saleVolume += $item->getQuantity();
                     }
                 }
             }
             
             if ($includeSale) {
-                $totalRevenue += $saleTotal;
+                // Revenue is what the customer was charged: the stored sale total,
+                // not a re-sum of line subtotals. Discounts and admin corrections
+                // then show the same figure here as in /reports.
+                $totalRevenue = Money::add($totalRevenue, $sale->getTotalAmount());
                 $totalVolume += $saleVolume;
                 $transactionCount++;
                 $filteredSales[] = $sale;
             }
         }
 
+        // The templates do display-only arithmetic (millions, averages).
+        $revenue = Money::toFloat($totalRevenue);
+
         return [
-            'total_revenue' => $totalRevenue,
+            'total_revenue' => $revenue,
             'transaction_count' => $transactionCount,
-            'avg_ticket' => $transactionCount > 0 ? $totalRevenue / $transactionCount : 0,
+            'avg_ticket' => $transactionCount > 0 ? $revenue / $transactionCount : 0,
             'total_volume' => $totalVolume,
             'recent_sales' => array_slice($filteredSales, 0, 10),
             'active_pumps' => 6,

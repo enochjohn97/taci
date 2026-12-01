@@ -14,13 +14,6 @@
         </div>
     </div>
 
-    {% for message in app.flashes('error') %}
-    <div class="alert alert-danger alert-dismissible fade show" role="alert">
-        <i class="fas fa-exclamation-circle me-2"></i>{{ message }}
-        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-    </div>
-    {% endfor %}
-
     <div class="row">
         <div class="col-lg-6">
             <div class="card shadow">
@@ -176,58 +169,14 @@
         togglePasswordVisibility(togglePasswordBtn, passwordInput, togglePasswordIcon);
         togglePasswordVisibility(toggleConfirmPasswordBtn, confirmPasswordInput, toggleConfirmPasswordIcon);
 
-        // Form validation
+        // Empty fields and the 8 character minimum are enforced by the input
+        // attributes and again by the controller; only the match check needs JS.
         form.addEventListener('submit', function(e) {
-            const username = document.getElementById('username').value.trim();
-            const email = document.getElementById('email').value.trim();
-            const password = passwordInput.value;
-            const confirmPassword = confirmPasswordInput.value;
-
-            if (!username) {
+            if (passwordInput.value !== confirmPasswordInput.value) {
                 e.preventDefault();
-                showError('Please enter a username');
-                return false;
-            }
-
-            if (!email) {
-                e.preventDefault();
-                showError('Please enter an email');
-                return false;
-            }
-
-            if (!password) {
-                e.preventDefault();
-                showError('Please enter a password');
-                return false;
-            }
-
-            if (password.length < 8) {
-                e.preventDefault();
-                showError('Password must be at least 8 characters');
-                return false;
-            }
-
-            if (password !== confirmPassword) {
-                e.preventDefault();
-                showError('Passwords do not match');
-                return false;
+                toast.error('Passwords do not match');
             }
         });
-
-        function showError(message) {
-            const alert = document.createElement('div');
-            alert.className = 'alert alert-danger alert-dismissible fade show';
-            alert.innerHTML = `
-                <i class="fas fa-exclamation-circle me-2"></i>${message}
-                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-            `;
-            const firstAlert = document.querySelector('.alert');
-            if (firstAlert) {
-                firstAlert.parentNode.insertBefore(alert, firstAlert);
-            } else {
-                form.parentNode.insertBefore(alert, form);
-            }
-        }
     });
 </script>
 {% endblock %}

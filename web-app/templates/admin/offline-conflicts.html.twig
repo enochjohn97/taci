@@ -25,17 +25,13 @@
           <tbody>
             {% for conflict in conflicts %}
               {% set c = conflict.audit %}
-              {% set parsed = conflict.details %}
-              {% set offlineId = parsed.offlineId|default(parsed.offline_id|default('')) %}
-              {% set reason = parsed.reason|default(parsed.error|default('')) %}
-              {% set payload = parsed.payload|default(parsed) %}
               <tr>
                 <td>{{ c.getId() }}</td>
                 <td>{{ c.getTimestamp().format('Y-m-d H:i') }}</td>
                 <td>{{ c.getUser().getUsername() }}</td>
-                <td>{{ offlineId }}</td>
-                <td>{{ reason }}</td>
-                <td><pre style="max-height:120px;overflow:auto">{{ payload|json_encode(constant('JSON_PRETTY_PRINT')) }}</pre></td>
+                <td>{{ conflict.offlineId }}</td>
+                <td>{{ conflict.reason }}</td>
+                <td><pre style="max-height:120px;overflow:auto">{{ conflict.payloadJson }}</pre></td>
                 <td>
                   <div class="d-flex gap-2">
                     <form method="post" action="{{ path('admin_offline_conflict_resolve', {'id': c.getId()}) }}">

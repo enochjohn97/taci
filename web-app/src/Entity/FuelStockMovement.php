@@ -52,6 +52,20 @@ class FuelStockMovement
     #[ORM\Column(name: 'balance_after', type: 'decimal', precision: 19, scale: 4)]
     private string $balanceAfter = '0.0000';
 
+    /**
+     * Dip readings only: physically measured litres minus the litres the ledger
+     * expected. Negative means the tank holds less than the books say.
+     */
+    #[ORM\Column(name: 'variance', type: 'decimal', precision: 19, scale: 4, nullable: true)]
+    private ?string $variance = null;
+
+    /**
+     * A dip measured outside the tank's tolerance: the reading is kept for audit
+     * but the ledger is untouched until a human confirms it.
+     */
+    #[ORM\Column(name: 'pending_confirmation', type: 'boolean', options: ['default' => false])]
+    private bool $pendingConfirmation = false;
+
     #[ORM\ManyToOne(targetEntity: User::class)]
     #[ORM\JoinColumn(name: 'performed_by_id', nullable: false, onDelete: 'CASCADE')]
     private User $performedBy;
@@ -138,6 +152,28 @@ class FuelStockMovement
         return $this;
     }
 
+    public function getVariance(): ?string
+    {
+        return $this->variance;
+    }
+
+    public function setVariance(mixed $variance): self
+    {
+        $this->variance = $variance === null ? null : Money::normalise($variance, Money::VOLUME_SCALE);
+        return $this;
+    }
+
+    public function isPendingConfirmation(): bool
+    {
+        return $this->pendingConfirmation;
+    }
+
+    public function setPendingConfirmation(bool $pendingConfirmation): self
+    {
+        $this->pendingConfirmation = $pendingConfirmation;
+        return $this;
+    }
+
     public function getPerformedBy(): User
     {
         return $this->performedBy;
@@ -167,8 +203,11 @@ class FuelStockMovement
 
     public function getReconciliationVariance(): ?string
     {
-        return $this->type === self::TYPE_DIP
-            ? Money::sub($this->liters, $this->balanceAfter)
-            : null;
+        if ($this->type !== self::TYPE_DIP) {
+            return null;
+        }
+
+        // Older dips only stored the two readings; derive the variance for them.
+        return $this->variance ?? Money::sub($this->liters, $this->balanceAfter);
     }
 }

@@ -3,6 +3,7 @@
 
 namespace App\Controller\Admin;
 
+use App\Entity\Payment;
 use App\Entity\Sale;
 use App\Entity\TransferLog;
 use App\Service\Money;
@@ -131,17 +132,31 @@ class TransactionAdminController extends AbstractController
                 return $this->render('admin/transactions/edit.html.twig', ['sale' => $sale]);
             }
 
-            $previous = json_encode(['status'=>$sale->getStatus(),'total'=>$sale->getTotalAmount()]);
-            $sale->setTotalAmount($amount);
+            $previousTotal = $sale->getTotalAmount();
+            $payments = $this->em->getRepository(Payment::class)->findBy(['sale' => $sale], ['id' => 'ASC']);
+            $paymentsBefore = $this->paymentSnapshot($payments);
 
+            $sale->setTotalAmount($amount);
             $this->em->persist($sale);
+
+            // The money side has to follow the corrected total, otherwise the sale
+            // no longer reconciles with what was actually paid.
+            $this->realignPayments($payments, $amount, $previousTotal);
 
             $log = new TransferLog();
             $log->setSale($sale);
             $log->setAction('correction');
             $log->setPerformedBy($this->getUser());
-            $log->setPreviousValues($previous);
-            $log->setNewValues(json_encode(['status'=>$sale->getStatus(),'total'=>$sale->getTotalAmount()]));
+            $log->setPreviousValues(json_encode([
+                'status' => $sale->getStatus(),
+                'total' => $previousTotal,
+                'payments' => $paymentsBefore,
+            ]));
+            $log->setNewValues(json_encode([
+                'status' => $sale->getStatus(),
+                'total' => $sale->getTotalAmount(),
+                'payments' => $this->paymentSnapshot($payments),
+            ]));
             $this->em->persist($log);
 
             $this->em->flush();
@@ -159,5 +174,61 @@ class TransactionAdminController extends AbstractController
         }
 
         return $this->render('admin/transactions/edit.html.twig', ['sale'=>$sale]);
+    }
+
+    /** @param Payment[] $payments */
+    private function realignPayments(array $payments, string $newTotal, string $previousTotal): void
+    {
+        // Refunded or cancelled rows record money that was given back, so their
+        // amount stays historical; every live row takes its share of the new total.
+        $live = array_values(array_filter(
+            $payments,
+            static fn (Payment $payment): bool => !in_array($payment->getStatus(), ['refunded', 'cancelled'], true),
+        ));
+
+        if ($live === []) {
+            return;
+        }
+
+        if (count($live) === 1) {
+            $live[0]->setAmount(Money::toFloat($newTotal));
+
+            return;
+        }
+
+        // Split sale: keep each payment's proportion of the old total and give the
+        // rounding remainder to the last row, so the amounts add up exactly.
+        $scale = Money::isZero($previousTotal) ? null : Money::divide($newTotal, $previousTotal);
+        $allocated = '0.0000';
+        $last = count($live) - 1;
+
+        foreach ($live as $index => $payment) {
+            $share = $index === $last
+                ? Money::sub($newTotal, $allocated)
+                : ($scale === null ? '0.0000' : Money::mul((string) $payment->getAmount(), $scale));
+
+            if (Money::isNegative($share)) {
+                $share = '0.0000';
+            }
+
+            $payment->setAmount(Money::toFloat($share));
+
+            if ($index !== $last) {
+                $allocated = Money::add($allocated, $share);
+            }
+        }
+    }
+
+    /**
+     * @param Payment[] $payments
+     * @return array<int, array{id: ?int, status: string, amount: float}>
+     */
+    private function paymentSnapshot(array $payments): array
+    {
+        return array_map(static fn (Payment $payment): array => [
+            'id' => $payment->getId(),
+            'status' => $payment->getStatus(),
+            'amount' => $payment->getAmount(),
+        ], $payments);
     }
 }
